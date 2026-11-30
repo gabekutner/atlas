@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use super::Tracker;
 use crate::Point;
 use crate::geometry::{Plane, bearing, between, closest_to_origin, meters, short_turn};
@@ -8,7 +10,7 @@ const ROUTE_LOOK: f64 = 1000.0;
 const STOP_BEHIND: f64 = 30.0;
 const ROUTE_MISSES: u32 = 2;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Planned {
 	line: Vec<Point>,
 	along: Vec<f64>,

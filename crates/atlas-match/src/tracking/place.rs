@@ -1,6 +1,8 @@
 use std::io::Result;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use super::{Settled, Tracker};
 use crate::Point;
 use crate::clean::Fix;
@@ -29,7 +31,7 @@ const TRACK_IDLE: f64 = 120.0;
 const STOP_REACH: f64 = 15.0;
 const ANYWHERE_LIMIT: f64 = 30.0;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub(super) struct Last {
 	pub(super) matched: Option<(Mode, Point)>,
 	pub(super) now: Option<Position>,
@@ -38,13 +40,13 @@ pub(super) struct Last {
 	pub(super) speed: f64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Placement {
 	pub(super) position: Position,
 	pub(super) heading: Option<f64>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub(super) struct TimedSpeed {
 	speed: f64,
 	at: f64,

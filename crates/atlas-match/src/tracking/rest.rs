@@ -1,5 +1,7 @@
 use std::io::Result;
 
+use serde::{Deserialize, Serialize};
+
 use super::Tracker;
 use crate::Point;
 use crate::geometry::meters;
@@ -11,7 +13,7 @@ const REST_SPAN: f64 = 10.0;
 const REST_SPREAD: f64 = 12.0;
 const OFF_ROAD_REACH: f64 = 15.0;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub(super) struct TimedPoint {
 	at: f64,
 	point: Point,

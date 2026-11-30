@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::Point;
 use crate::clean::Fix;
 use crate::geometry::Plane;
@@ -23,7 +25,7 @@ pub struct Estimate {
 	pub heading: Option<f64>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Smoother {
 	started: bool,
 	origin: Plane,
@@ -32,7 +34,7 @@ pub struct Smoother {
 	at: f64,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 struct Axis {
 	position: f64,
 	velocity: f64,

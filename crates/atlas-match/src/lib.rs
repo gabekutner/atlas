@@ -5,7 +5,7 @@ pub mod rules;
 pub mod smooth;
 pub mod tracking;
 
-#[cfg(test)]
-mod testmap;
+#[cfg(any(test, feature = "testmap"))]
+pub mod testmap;
 
 pub use atlas_reader::Point;

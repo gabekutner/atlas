@@ -3,12 +3,14 @@ mod place;
 mod rest;
 mod route;
 mod spread;
+mod state;
 
 use std::collections::BTreeSet;
 use std::io::{Error, ErrorKind, Result};
 use std::sync::Arc;
 
 use atlas_reader::Tiles;
+use serde::{Deserialize, Serialize};
 
 use crate::Point;
 use crate::clean::Fix;
@@ -50,7 +52,7 @@ pub struct Tracker {
 	recent: Vec<rest::TimedPoint>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct Step {
 	point: Point,
 	at: f64,

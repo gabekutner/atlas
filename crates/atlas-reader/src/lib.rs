@@ -2,6 +2,7 @@ pub mod grid;
 pub mod manifest;
 pub mod tile;
 
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Error, Result};
@@ -13,7 +14,7 @@ use crate::grid::Grid;
 use crate::manifest::Manifest;
 use crate::tile::Tile;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Point {
 	pub latitude: f64,
 	pub longitude: f64,

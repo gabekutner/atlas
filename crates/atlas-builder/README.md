@@ -1,6 +1,7 @@
 The `atlas-builder` create turns an OpenStreetMap extract into the files the rest of this repository reads from. It reads the extract once per step instead of loading it all at once, so it can build anything from a city to the planet on a machine with enough disk space.
 
 It writes:
+
 * road files, cut into squares of the map, for looking up roads and routing
 * a `cells` folder, the map cut into cells with the time it takes to cross each one, so long routes don't have to search every road
 * a `places` folder for searching by name

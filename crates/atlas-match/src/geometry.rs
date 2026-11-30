@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::Point;
 
 pub const METERS_PER_DEGREE: f64 = 111_319.49;
@@ -118,7 +120,7 @@ fn along(line: &[Point], distance: f64) -> Point {
 	line[line.len() - 1]
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct Plane {
 	pub origin: Point,
 	pub shrink: f64,

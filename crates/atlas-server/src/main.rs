@@ -1,0 +1,120 @@
+mod convert;
+mod device;
+mod devices;
+mod messages;
+#[allow(clippy::all)]
+mod proto;
+mod token;
+mod tracking;
+mod watcher;
+mod watching;
+
+#[cfg(test)]
+mod testing;
+
+use std::error::Error;
+use std::net::SocketAddr;
+use std::path::Path;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use atlas_reader::Tiles;
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+
+use crate::devices::{Devices, IDLE_AFTER};
+use crate::proto::tracking_server::TrackingServer;
+use crate::token::Keys;
+use crate::tracking::Tracking;
+use crate::watching::{HEARTBEAT_EVERY, Watching};
+
+const TILES_IDLE: Duration = Duration::from_secs(30);
+
+#[tokio::main]
+async fn main() -> ExitCode {
+	let arguments: Vec<String> = std::env::args().collect();
+
+	let [_, tiles] = &arguments[..] else {
+		eprintln!("usage: atlas-server <tiles>");
+		return ExitCode::from(2);
+	};
+
+	match serve(Path::new(tiles)).await {
+		Ok(()) => ExitCode::SUCCESS,
+		Err(error) => {
+			eprintln!("{error}");
+			ExitCode::FAILURE
+		}
+	}
+}
+
+async fn serve(tiles: &Path) -> Result<(), Box<dyn Error>> {
+	let secret = std::env::var("ATLAS_WATCH_SECRET").ok().filter(|secret| !secret.is_empty());
+	let secret = secret.ok_or("ATLAS_WATCH_SECRET is needed to check the tokens viewers bring")?;
+
+	let tiles = Arc::new(Tiles::open(tiles, TILES_IDLE)?);
+	let cache = setting("ATLAS_REDIS", "localhost:6379");
+	let client = redis::Client::open(format!("redis://{cache}"))?;
+	let redis = client
+		.get_multiplexed_async_connection()
+		.await
+		.map_err(|error| format!("reaching redis at {cache}: {error}"))?;
+
+	let api_address: SocketAddr = setting("ATLAS_ADDRESS", "0.0.0.0:50051").parse()?;
+	let watch_on = TcpListener::bind(setting("ATLAS_WATCH_ADDRESS", "0.0.0.0:8080")).await?;
+
+	let tracking = TrackingServer::new(Tracking::new(Devices::new(tiles, redis, IDLE_AFTER)));
+	let watching = Watching::start(&client, Keys::new(secret.as_bytes())?, HEARTBEAT_EVERY).await?;
+	let (stopping, stop) = watch::channel(());
+
+	println!("gRPC on {api_address}, watching on {}", watch_on.local_addr()?);
+
+	let api = tonic::transport::Server::builder()
+		.add_service(tracking)
+		.serve_with_shutdown(api_address, stopped(stop.clone()));
+	let viewers = axum::serve(watch_on, watching.clone().router())
+		.with_graceful_shutdown(stopped(stop.clone()));
+	let closing = async {
+		stopped(stop).await;
+		watching.close().await;
+	};
+
+	tokio::spawn(async move {
+		stop_signal().await;
+		let _ = stopping.send(());
+	});
+
+	let (api, viewers, ()) = tokio::join!(api, viewers, closing);
+	api?;
+	viewers?;
+
+	Ok(())
+}
+
+fn setting(name: &str, otherwise: &str) -> String {
+	std::env::var(name)
+		.ok()
+		.filter(|value| !value.is_empty())
+		.unwrap_or_else(|| otherwise.to_string())
+}
+
+async fn stopped(mut stop: watch::Receiver<()>) {
+	let _ = stop.changed().await;
+}
+
+async fn stop_signal() {
+	#[cfg(unix)]
+	{
+		use tokio::signal::unix::{SignalKind, signal};
+
+		let mut terminate = signal(SignalKind::terminate()).expect("signals can be watched");
+		tokio::select! {
+			_ = tokio::signal::ctrl_c() => {}
+			_ = terminate.recv() => {}
+		}
+	}
+
+	#[cfg(not(unix))]
+	let _ = tokio::signal::ctrl_c().await;
+}

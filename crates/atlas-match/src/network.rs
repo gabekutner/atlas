@@ -6,6 +6,7 @@ use std::sync::Arc;
 use atlas_reader::Tiles;
 use atlas_reader::grid::Grid;
 use atlas_reader::tile::{CAR_BACKWARD, CAR_FORWARD, FOOT, ISLAND, Segment, Tile};
+use serde::{Deserialize, Serialize};
 
 use crate::Point;
 use crate::geometry::{METERS_PER_DEGREE, Plane, bearing_at, closest_to_origin};
@@ -16,14 +17,14 @@ const MAX_RINGS: i64 = 64;
 const MAX_CANDIDATES: usize = 20;
 const UNITS_PER_DEGREE: f64 = 1e7;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Mode {
 	Any,
 	Driving,
 	Walking,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Class {
 	Motorway,
 	Trunk,
@@ -41,7 +42,7 @@ pub enum Class {
 	Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Road {
 	pub name: String,
 	pub class: Class,
@@ -49,7 +50,7 @@ pub struct Road {
 	pub one_way: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Position {
 	pub road: Road,
 	pub point: Point,
@@ -59,7 +60,7 @@ pub struct Position {
 	pub fraction: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Candidate {
 	pub position: Position,
 	pub bearing: f64,
@@ -108,6 +109,25 @@ impl Class {
 		let rest = [Service, Pedestrian, Footway, Path, Steps];
 
 		all.into_iter().chain(rest).nth(class as usize).unwrap_or(Unknown)
+	}
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Class::Motorway => "motorway",
+			Class::Trunk => "trunk",
+			Class::Primary => "primary",
+			Class::Secondary => "secondary",
+			Class::Tertiary => "tertiary",
+			Class::Unclassified => "unclassified",
+			Class::Residential => "residential",
+			Class::LivingStreet => "living street",
+			Class::Service => "service",
+			Class::Pedestrian => "pedestrian",
+			Class::Footway => "footway",
+			Class::Path => "path",
+			Class::Steps => "steps",
+			Class::Unknown => "unknown",
+		}
 	}
 }
 

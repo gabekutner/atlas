@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::Point;
 use crate::geometry::meters;
 use crate::network::Mode;
@@ -17,7 +19,7 @@ pub enum Reason {
 	ImpossibleJump,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Activity {
 	Still,
 	Walking,
@@ -43,7 +45,7 @@ pub struct Report {
 	pub simulated: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Fix {
 	pub at: f64,
 	pub point: Point,
@@ -66,13 +68,32 @@ pub struct Limits {
 	pub jump_rejections: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Cleaner {
+	#[serde(skip)]
 	limits: Limits,
 	heard: Option<f64>,
 	last_at: Option<f64>,
 	reference: Option<Fix>,
 	jump_rejections: u32,
+}
+
+impl Reason {
+	pub fn name(self) -> &'static str {
+		match self {
+			Reason::Sample => "sample",
+			Reason::CoordinatesOutOfRange => "coordinates_out_of_range",
+			Reason::NullIsland => "null_island",
+			Reason::AccuracyMissing => "accuracy_missing",
+			Reason::RecordedInFuture => "recorded_in_future",
+			Reason::Stale => "stale",
+			Reason::OutOfOrder => "out_of_order",
+			Reason::Duplicate => "duplicate",
+			Reason::AccuracyTooPoor => "accuracy_too_poor",
+			Reason::Simulated => "simulated",
+			Reason::ImpossibleJump => "impossible_jump",
+		}
+	}
 }
 
 impl Activity {
