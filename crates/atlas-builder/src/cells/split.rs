@@ -250,7 +250,8 @@ impl Cutter<'_> {
 	}
 
 	fn squeeze(&self, nodes: &[u32]) -> f64 {
-		let latitudes: f64 = nodes.iter().map(|&n| self.network.junctions[n as usize].0 as f64).sum();
+		let latitudes: f64 =
+			nodes.iter().map(|&n| self.network.junctions[n as usize].0 as f64).sum();
 
 		(latitudes / nodes.len() as f64 / 1e7).to_radians().cos()
 	}
