@@ -32,6 +32,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "atlas-match"
+version = "0.1.0"
+dependencies = [
+ "atlas-reader",
+]
+
+[[package]]
 name = "atlas-reader"
 version = "0.1.0"
 
