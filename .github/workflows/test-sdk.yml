@@ -1,0 +1,27 @@
+name: test-sdk
+
+on:
+  push:
+    branches: [master, stable-*]
+    paths: ["sdk/**", ".github/workflows/lint-sdk.yml"]
+  pull_request:
+    branches: [master, stable-*]
+    paths: ["sdk/**", ".github/workflows/lint-sdk.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sdk/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test

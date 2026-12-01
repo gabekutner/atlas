@@ -5,6 +5,7 @@
 [![test-linux](https://github.com/gabekutner/atlas/actions/workflows/test-linux.yml/badge.svg)](https://github.com/gabekutner/atlas/actions/workflows/test-linux.yml)
 [![test-macos](https://github.com/gabekutner/atlas/actions/workflows/test-macos.yml/badge.svg)](https://github.com/gabekutner/atlas/actions/workflows/test-macos.yml)
 [![test-windows](https://github.com/gabekutner/atlas/actions/workflows/test-windows.yml/badge.svg)](https://github.com/gabekutner/atlas/actions/workflows/test-windows.yml)
+[![test-sdk](https://github.com/gabekutner/atlas/actions/workflows/test-sdk.yml/badge.svg)](https://github.com/gabekutner/atlas/actions/workflows/test-sdk.yml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 Atlas is a map engine you host yourself. It snaps live locations to roads, routes between places, works out travel times, and searches for places, all from OpenStreetMap data that it turns into compact files ahead of time and serves answers from.
