@@ -19,6 +19,7 @@ pub const HEARTBEAT_EVERY: Duration = Duration::from_secs(10);
 pub const GOING_AWAY: u16 = 1001;
 pub const UNAUTHORIZED: u16 = 4001;
 pub const BEHIND: u16 = 4002;
+pub const FULL: u16 = 1013;
 
 const READ_LIMIT: usize = 64 << 10;
 
@@ -31,6 +32,7 @@ struct Shared {
 	redis: MultiplexedConnection,
 	keys: Keys,
 	heartbeat: Duration,
+	limit: usize,
 	hub: Mutex<Hub>,
 	gone: Notify,
 }
@@ -60,14 +62,15 @@ impl Watching {
 		client: &redis::Client,
 		keys: Keys,
 		heartbeat: Duration,
+		limit: usize,
 	) -> RedisResult<Watching> {
 		let redis = client.get_multiplexed_async_connection().await?;
 		let (sink, stream) = client.get_async_pubsub().await?.split();
 		let hub =
 			Hub { sink, closed: false, next: 0, viewers: HashMap::new(), watchers: HashMap::new() };
-		let shared =
-			Arc::new(Shared { redis, keys, heartbeat, hub: Mutex::new(hub), gone: Notify::new() });
-		let watching = Watching { shared };
+		let (hub, gone) = (Mutex::new(hub), Notify::new());
+		let watching =
+			Watching { shared: Arc::new(Shared { redis, keys, heartbeat, limit, hub, gone }) };
 
 		tokio::spawn(watching.clone().dispatch(stream));
 
@@ -86,18 +89,22 @@ impl Watching {
 		self.shared.heartbeat
 	}
 
-	pub async fn arrive(&self, viewer: Viewer) -> Option<u64> {
+	pub async fn arrive(&self, viewer: Viewer) -> Result<u64, Close> {
 		let mut hub = self.shared.hub.lock().await;
 
 		if hub.closed {
-			return None;
+			return Err(Close { code: GOING_AWAY, reason: "the server is restarting".to_string() });
+		}
+
+		if hub.viewers.len() >= self.shared.limit {
+			return Err(Close { code: FULL, reason: "the server is full".to_string() });
 		}
 
 		let id = hub.next;
 		hub.next += 1;
 		hub.viewers.insert(id, viewer);
 
-		Some(id)
+		Ok(id)
 	}
 
 	pub async fn depart(&self, id: u64) {

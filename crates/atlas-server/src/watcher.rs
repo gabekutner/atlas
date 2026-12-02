@@ -14,6 +14,8 @@ use crate::watching::{Close, GOING_AWAY, UNAUTHORIZED, Viewer, Watching};
 const QUEUE_SIZE: usize = 64;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const AUTHORIZE_WITHIN: Duration = Duration::from_secs(10);
+const LONGEST_TOKEN: Duration = Duration::from_secs(60 * 60);
+const CLOCK_DRIFT: Duration = Duration::from_secs(60);
 const NORMAL: u16 = 1000;
 
 struct Watcher {
@@ -31,9 +33,9 @@ pub async fn watch(socket: WebSocket, watching: Watching) {
 	let viewer = Viewer::new(queue, stop);
 	let (mut out, mut incoming) = socket.split();
 
-	let Some(id) = watching.arrive(viewer.clone()).await else {
-		let close = Close { code: GOING_AWAY, reason: "the server is restarting".to_string() };
-		return closed(&mut out, close).await;
+	let id = match watching.arrive(viewer.clone()).await {
+		Ok(id) => id,
+		Err(close) => return closed(&mut out, close).await,
 	};
 
 	let expires = Instant::now() + AUTHORIZE_WITHIN;
@@ -86,8 +88,13 @@ impl Watcher {
 			Err(refusal) => return self.viewer.stop(UNAUTHORIZED, refusal),
 		};
 
-		let allowed: HashSet<String> = grant.devices.into_iter().collect();
 		let left = Duration::from_secs(grant.exp).saturating_sub(since_epoch());
+
+		if left > LONGEST_TOKEN + CLOCK_DRIFT {
+			return self.viewer.stop(UNAUTHORIZED, "the token lasts longer than an hour");
+		}
+
+		let allowed: HashSet<String> = grant.devices.into_iter().collect();
 		self.expires = Instant::now() + left;
 		self.viewer.send(Message::authorized(timestamp(grant.exp as f64)).encoded());
 
@@ -169,15 +176,23 @@ mod tests {
 	use crate::devices::{Devices, IDLE_AFTER};
 	use crate::testing::{Redis, along, token};
 	use crate::token::Keys;
-	use crate::watching::BEHIND;
+	use crate::watching::{BEHIND, FULL};
 
 	const SECRET: &[u8] = b"test-secret";
 
 	struct Viewer(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
 	async fn watched(redis: &Redis, heartbeat: Duration) -> (SocketAddr, Watching) {
-		let watching =
-			Watching::start(&redis.client, Keys::new(SECRET).unwrap(), heartbeat).await.unwrap();
+		watched_up_to(redis, heartbeat, 100).await
+	}
+
+	async fn watched_up_to(
+		redis: &Redis,
+		heartbeat: Duration,
+		limit: usize,
+	) -> (SocketAddr, Watching) {
+		let keys = Keys::new(SECRET).unwrap();
+		let watching = Watching::start(&redis.client, keys, heartbeat, limit).await.unwrap();
 		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 		let address = listener.local_addr().unwrap();
 
@@ -313,6 +328,32 @@ mod tests {
 
 		assert_eq!(bad.closed_with().await, UNAUTHORIZED);
 		assert_eq!(early.closed_with().await, UNAUTHORIZED);
+	}
+
+	#[tokio::test]
+	async fn a_token_that_lasts_too_long_closes_the_connection_as_unauthorized() {
+		let Some(redis) = Redis::start() else { return };
+		let (address, _watching) = watched(&redis, Duration::from_secs(60)).await;
+		let mut viewer = Viewer::connect(address).await;
+		let token = token(SECRET, &["car"], 2 * 60 * 60);
+
+		viewer.send(Message { token, ..Message::named("authorize") }).await;
+
+		assert_eq!(viewer.closed_with().await, UNAUTHORIZED);
+	}
+
+	#[tokio::test]
+	async fn a_viewer_arriving_when_the_server_is_full_is_turned_away() {
+		let Some(redis) = Redis::start() else { return };
+		let (address, _watching) = watched_up_to(&redis, Duration::from_secs(60), 1).await;
+		let mut first = Viewer::connect(address).await;
+		first.watching(&["car"]).await;
+
+		assert_eq!(Viewer::connect(address).await.closed_with().await, FULL);
+
+		drop(first);
+		tokio::time::sleep(Duration::from_millis(200)).await;
+		Viewer::connect(address).await.watching(&["car"]).await;
 	}
 
 	#[tokio::test]

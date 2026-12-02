@@ -23,6 +23,7 @@ use std::time::Duration;
 use atlas_reader::Tiles;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
+use tonic::service::interceptor::InterceptedService;
 
 use crate::devices::{Devices, IDLE_AFTER};
 use crate::key::Key;
@@ -33,6 +34,7 @@ use crate::watching::{HEARTBEAT_EVERY, Watching};
 
 const TILES_IDLE: Duration = Duration::from_secs(30);
 const SHORTEST_SECRET: usize = 32;
+const REPORT_LIMIT: usize = 4 << 10;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -68,9 +70,13 @@ async fn serve(tiles: &Path) -> Result<(), Box<dyn Error>> {
 	let api_address: SocketAddr = setting("ATLAS_ADDRESS", "0.0.0.0:50051").parse()?;
 	let watch_on = TcpListener::bind(setting("ATLAS_WATCH_ADDRESS", "0.0.0.0:8080")).await?;
 
-	let tracking = Tracking::new(Devices::new(tiles, redis, IDLE_AFTER));
-	let tracking = TrackingServer::with_interceptor(tracking, Key::new(&key));
-	let watching = Watching::start(&client, Keys::new(secret.as_bytes())?, HEARTBEAT_EVERY).await?;
+	let limit: usize = setting("ATLAS_WATCH_LIMIT", "10000").parse()?;
+
+	let tracking = TrackingServer::new(Tracking::new(Devices::new(tiles, redis, IDLE_AFTER)));
+	let tracking = tracking.max_decoding_message_size(REPORT_LIMIT);
+	let tracking = InterceptedService::new(tracking, Key::new(&key));
+	let keys = Keys::new(secret.as_bytes())?;
+	let watching = Watching::start(&client, keys, HEARTBEAT_EVERY, limit).await?;
 	let (stopping, stop) = watch::channel(());
 
 	println!("gRPC on {api_address}, watching on {}", watch_on.local_addr()?);

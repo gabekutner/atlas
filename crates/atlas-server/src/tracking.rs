@@ -8,6 +8,8 @@ use crate::proto::{
 	ForgetRequest, ForgetResponse, LocateRequest, LocateResponse, ReportRequest, ReportResponse,
 };
 
+const LONGEST_ID: usize = 128;
+
 pub struct Tracking {
 	devices: Devices,
 }
@@ -25,31 +27,22 @@ impl crate::proto::tracking_server::Tracking for Tracking {
 		request: Request<ReportRequest>,
 	) -> Result<Response<ReportResponse>, Status> {
 		let request = request.into_inner();
-
-		if request.device_id.is_empty() {
-			return Err(Status::invalid_argument("a report needs a device_id"));
-		}
+		let id = device_of(request.device_id, "a report")?;
 
 		let Some(fix) = request.fix.filter(|fix| fix.at.is_some() && fix.point.is_some()) else {
 			return Err(Status::invalid_argument("a report needs a fix with a time and a point"));
 		};
 
 		let report = report_of(&fix, now());
-		self.devices.report(&request.device_id, &report).await.map(Response::new).map_err(status)
+		self.devices.report(&id, &report).await.map(Response::new).map_err(status)
 	}
 
 	async fn forget(
 		&self,
 		request: Request<ForgetRequest>,
 	) -> Result<Response<ForgetResponse>, Status> {
-		let id = request.into_inner().device_id;
-
-		if id.is_empty() {
-			return Err(Status::invalid_argument("forgetting needs a device_id"));
-		}
-
+		let id = device_of(request.into_inner().device_id, "forgetting")?;
 		self.devices.forget(&id).await.map_err(status)?;
-
 		Ok(Response::new(ForgetResponse {}))
 	}
 
@@ -57,14 +50,23 @@ impl crate::proto::tracking_server::Tracking for Tracking {
 		&self,
 		request: Request<LocateRequest>,
 	) -> Result<Response<LocateResponse>, Status> {
-		let id = request.into_inner().device_id;
-
-		if id.is_empty() {
-			return Err(Status::invalid_argument("locating needs a device_id"));
-		}
-
+		let id = device_of(request.into_inner().device_id, "locating")?;
 		self.devices.locate(&id).await.map(Response::new).map_err(status)
 	}
+}
+
+fn device_of(id: String, what: &str) -> Result<String, Status> {
+	if id.is_empty() {
+		return Err(Status::invalid_argument(format!("{what} needs a device_id")));
+	}
+
+	if id.len() > LONGEST_ID {
+		return Err(Status::invalid_argument(format!(
+			"a device_id can't be longer than {LONGEST_ID} bytes"
+		)));
+	}
+
+	Ok(id)
 }
 
 fn status(failure: Failure) -> Status {
@@ -186,6 +188,16 @@ mod tests {
 		let refused = tracking(&redis).await.report(Request::new(request)).await.unwrap_err();
 
 		assert_eq!(refused.code(), Code::InvalidArgument);
+	}
+
+	#[tokio::test]
+	async fn a_device_id_that_is_too_long_is_invalid() {
+		let Some(redis) = Redis::start() else { return };
+		let tracking = tracking(&redis).await;
+		let (longest, longer) = ("a".repeat(LONGEST_ID), "a".repeat(LONGEST_ID + 1));
+
+		assert!(tracked(&report(&tracking, &longest, 20.0, -5.0).await));
+		assert_eq!(locate(&tracking, &longer).await.unwrap_err().code(), Code::InvalidArgument);
 	}
 
 	#[tokio::test]
