@@ -18,4 +18,4 @@ The server only streams a device to a viewer holding a token, signed by your bac
 
 In components, the `useMarker` and `useMarkers` hooks watch devices while they're mounted and give where to draw each one every frame, and `useConnectionState` follows the connection.
 
-The `example` folder holds an Expo app that draws a replayed drive.
+The [`example`](../example) folder at the root of the repository holds an Expo app and a small backend that can draw a replayed drive.

@@ -1,0 +1,33 @@
+services:
+  atlas:
+    build: ..
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      ATLAS_REDIS: redis://redis:6379
+    ports:
+      - "8080:8080"
+    volumes:
+      - cache:/cache
+    depends_on:
+      - redis
+
+  backend:
+    build: backend
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      ATLAS_ADDRESS: atlas:50051
+    ports:
+      - "8090:8090"
+    volumes:
+      - ../proto:/proto:ro
+    depends_on:
+      - atlas
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+volumes:
+  cache:
