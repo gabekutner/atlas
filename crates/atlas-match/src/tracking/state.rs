@@ -5,7 +5,6 @@ use atlas_reader::Tiles;
 
 use super::place::{Last, Placement, TimedSpeed};
 use super::rest::TimedPoint;
-use super::route::Planned;
 use super::{Step, Tracker};
 use crate::network::Mode;
 use crate::smooth::Smoother;
@@ -22,7 +21,6 @@ type Saved = (
 	Option<Placement>,
 	Option<f64>,
 	Option<TimedSpeed>,
-	Option<Planned>,
 	Vec<TimedPoint>,
 );
 
@@ -39,7 +37,6 @@ impl Tracker {
 			&self.placed,
 			self.headed,
 			self.before,
-			&self.route,
 			&self.recent,
 		);
 
@@ -54,8 +51,7 @@ impl Tracker {
 		}
 
 		let saved: Saved = postcard::from_bytes(rest).map_err(unreadable)?;
-		let (mode, steps, anchored, seen, smooth, last, placed, headed, before, route, recent) =
-			saved;
+		let (mode, steps, anchored, seen, smooth, last, placed, headed, before, recent) = saved;
 
 		Ok(Some(Tracker {
 			tiles,
@@ -68,7 +64,6 @@ impl Tracker {
 			placed,
 			headed,
 			before,
-			route,
 			recent,
 		}))
 	}

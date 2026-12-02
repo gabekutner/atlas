@@ -11,9 +11,6 @@ type Drive = {
 
 	/** How far ahead the road is clear, in meters */
 	clear: number;
-
-	/** How far east the device's route ends, in meters, when it's following one */
-	to?: number;
 };
 
 const origin = {latitude: 40.76, longitude: -111.89};
@@ -46,8 +43,7 @@ function getTime(n: number): number {
  */
 function getDriveUpdate(drive: Drive, second: number, jump = second === 0): Tracked {
 	const here = getPointEast(drive.speed * second), before = getPointEast(drive.speed * Math.max(second - 1, 0));
-	const progress = drive.to === undefined ? undefined : {polyline: encodePolyline([here, getPointEast(drive.to)])};
-	const matched = {at: new Date(getTime(second)).toISOString(), position: here, path: jump ? [] : [before], jump, ahead: [getPointEast(drive.speed * second + Math.max(drive.clear, 30))], clear: drive.clear, progress};
+	const matched = {at: new Date(getTime(second)).toISOString(), position: here, path: jump ? [] : [before], jump, ahead: [getPointEast(drive.speed * second + Math.max(drive.clear, 30))], clear: drive.clear};
 	return {now: {at: matched.at, point: here, speed: drive.speed}, matched};
 }
 
@@ -91,48 +87,6 @@ function getLargestStep(drawn: Drawn[]): number {
 	}
 
 	return largest;
-}
-
-/**
- * Encodes one number in Google's polyline format
- */
-function encodeNumber(value: number): string {
-	let rest = value < 0 ? ~(value << 1) : value << 1, out = "";
-	while (rest >= 0x20) {
-		out += String.fromCharCode((0x20 | (rest & 0x1f)) + 63);
-		rest >>= 5;
-	}
-
-	return out + String.fromCharCode(rest + 63);
-}
-
-/**
- * Encodes points in Google's polyline format
- */
-function encodePolyline(points: Point[]): string {
-	let latitude = 0, longitude = 0, out = "";
-	for (const p of points) {
-		const nextLatitude = Math.round(p.latitude * 1e5), nextLongitude = Math.round(p.longitude * 1e5);
-		out += encodeNumber(nextLatitude - latitude) + encodeNumber(nextLongitude - longitude);
-		latitude = nextLatitude;
-		longitude = nextLongitude;
-	}
-
-	return out;
-}
-
-/**
- * Whether a frame has a route
- */
-function hasRoute(frame: Drawn): boolean {
-	return frame.route.length > 0;
-}
-
-/**
- * Whether a frame has no route
- */
-function hasNoRoute(frame: Drawn): boolean {
-	return frame.route.length === 0;
 }
 
 describe("the playback", () => {
@@ -211,40 +165,5 @@ describe("the playback", () => {
 		}
 
 		expect(playback.delay).toBeGreaterThan(5);
-	});
-});
-
-describe("a playback on a trip", () => {
-	it("draws the route from the car to the destination", () => {
-		const drawn = playFrames(createPlayback(2), 0, 12, {speed: 10, clear: 30, to: 500});
-		const last = drawn[drawn.length - 1], route = last.route.map(getMetersEast);
-
-		expect(last.route[0]).toEqual(last.position);
-		expect(route[route.length - 1]).toBeCloseTo(500, 0);
-		for (let i = 1; i < route.length; i++) {
-			expect(route[i]).toBeGreaterThan(route[i - 1]);
-		}
-	});
-
-	it("trims the route behind the car as it drives", () => {
-		const drawn = playFrames(createPlayback(2), 0, 12, {speed: 10, clear: 30, to: 500}).filter(hasRoute);
-		const early = drawn[Math.floor(drawn.length / 4)], late = drawn[drawn.length - 1];
-
-		expect(getMetersEast(late.route[0])).toBeGreaterThan(getMetersEast(early.route[0]) + 20);
-		expect(late.route.length).toBeLessThanOrEqual(early.route.length);
-	});
-
-	it("draws no route without a trip", () => {
-		const drawn = playFrames(createPlayback(2), 0, 12, {speed: 10, clear: 30});
-
-		expect(drawn.every(hasNoRoute)).toBe(true);
-	});
-
-	it("drops the route when the trip ends", () => {
-		const playback = createPlayback(2);
-		playFrames(playback, 0, 8, {speed: 10, clear: 30, to: 500});
-		const drawn = playFrames(playback, 8, 14, {speed: 10, clear: 30});
-
-		expect(hasNoRoute(drawn[drawn.length - 1])).toBe(true);
 	});
 });

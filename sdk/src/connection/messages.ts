@@ -32,23 +32,6 @@ type Road = {
 	speedLimit?: number;
 };
 
-type Progress = {
-	/** How long the rest of the route should take, as a protobuf duration such as "312.5s" */
-	remaining?: string;
-
-	/** How far the rest of the route is, in meters */
-	distance?: number;
-
-	/** Whether the device has reached the end of the route */
-	arrived?: boolean;
-
-	/** Whether the device left the route and was given a new one */
-	rerouted?: boolean;
-
-	/** The rest of the route, as an encoded polyline */
-	polyline?: string;
-};
-
 type Matched = {
 	/** When the device was at `position`, as an ISO 8601 timestamp */
 	at: string;
@@ -73,15 +56,6 @@ type Matched = {
 
 	/** How far ahead the road is clear to keep driving at speed, in meters */
 	clear?: number;
-
-	/** Whether the device is following its route */
-	onRoute?: boolean;
-
-	/** The route's stops ahead of the device */
-	stops?: Point[];
-
-	/** How far along its route the device is, when it's following one */
-	progress?: Progress;
 };
 
 type Tracked = {
@@ -118,4 +92,4 @@ type Message = {
 	expires?: string;
 };
 
-export type {Estimate, Matched, Message, Progress, Road, Tracked};
+export type {Estimate, Matched, Message, Road, Tracked};

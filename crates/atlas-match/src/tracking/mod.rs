@@ -1,7 +1,6 @@
 mod ahead;
 mod place;
 mod rest;
-mod route;
 mod spread;
 mod state;
 
@@ -48,7 +47,6 @@ pub struct Tracker {
 	placed: Option<place::Placement>,
 	headed: Option<f64>,
 	before: Option<place::TimedSpeed>,
-	route: Option<route::Planned>,
 	recent: Vec<rest::TimedPoint>,
 }
 
@@ -96,7 +94,6 @@ impl Tracker {
 			placed: None,
 			headed: None,
 			before: None,
-			route: None,
 			recent,
 		})
 	}

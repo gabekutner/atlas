@@ -16,7 +16,6 @@ const MIN_TRAVEL: f64 = 2.0;
 const MIN_STEP: f64 = 3.0;
 const STOPPED_STEP: f64 = 25.0;
 const BACK_STEP: f64 = 15.0;
-const AHEAD_LIMIT: f64 = 300.0;
 const CLEAR_LIMIT: f64 = 3000.0;
 const AHEAD_SPEED: f64 = 3.0;
 const CRAWL_SPEED: f64 = 1.5;
@@ -73,9 +72,6 @@ pub struct Matched {
 	pub ahead: Vec<Point>,
 	pub clear: f64,
 	pub limit: f64,
-	pub on_route: bool,
-	pub left: f64,
-	pub stops: Vec<Point>,
 }
 
 impl Tracker {
@@ -166,33 +162,16 @@ impl Tracker {
 
 		self.placed = Some(Placement { position: position.clone(), heading });
 
-		let on_route =
-			self.route.as_mut().is_some_and(|route| route.place(position.point, heading));
-		let fresh = self.route.as_ref().filter(|route| on_route && route.fresh());
 		let mut clear = self.ahead_of(h, &position, heading, rolling)?;
-		let mut ahead = fresh.map_or_else(|| clear.clone(), |route| route.onwards(AHEAD_LIMIT));
+		let mut ahead = clear.clone();
 
 		if stops_anywhere(&position) {
 			(clear, ahead) = (Vec::new(), trim(&ahead, ANYWHERE_LIMIT));
 		}
 
-		let stops = fresh.map_or_else(Vec::new, |route| route.stops_onwards(AHEAD_LIMIT));
-		let left = self.route.as_ref().filter(|_| on_route).map_or(0.0, |route| route.left());
 		let (limit, clear) = (mode.speed(&position.road) / 3.6, length(&clear));
 
-		Ok(Some(Matched {
-			at: latest.at,
-			position,
-			heading,
-			path,
-			jump,
-			ahead,
-			clear,
-			limit,
-			on_route,
-			left,
-			stops,
-		}))
+		Ok(Some(Matched { at: latest.at, position, heading, path, jump, ahead, clear, limit }))
 	}
 
 	fn stop_line(

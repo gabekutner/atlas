@@ -1,7 +1,7 @@
-import {angleBetween, bearing, distance, lerp, offPolyline, offSegment} from "@geometry/index.ts";
+import {angleBetween, bearing, distance, lerp, offPolyline} from "@geometry/index.ts";
 import CONST from "@src/CONST.ts";
 import type Point from "@src/types/Point.ts";
-import type {Along, Bend, Playback, Shown} from "./types.ts";
+import type {Along, Bend, Playback} from "./types.ts";
 
 /**
  * Starts the road over at a point, such as when the device turns up somewhere new
@@ -130,37 +130,6 @@ function getHeadingAt(playback: Playback, d: number): number | null {
 }
 
 /**
- * Gets how far along the known road a point is, or null when it's too far from
- * the road
- */
-function getDistanceAlong(playback: Playback, p: Point): number | null {
-	const road = getKnownRoad(playback);
-	let best: number = CONST.PLAYBACK.STOP_ON_ROAD_METERS, along = null;
-	for (let i = 1; i < road.length; i++) {
-		const off = offSegment(road[i - 1], road[i], p);
-		if (off <= best) {
-			const length = road[i].d - road[i - 1].d, reach = distance(road[i - 1], p);
-			best = off;
-			along = road[i - 1].d + Math.min(Math.sqrt(Math.max(reach * reach - off * off, 0)), length);
-		}
-	}
-
-	return along;
-}
-
-/**
- * Gets the rest of the route from where the device is drawn, or nothing without a
- * route
- */
-function getRouteFrom(playback: Playback, shown: Shown): Point[] {
-	if (playback.route.length === 0) {
-		return [];
-	}
-
-	return [shown.position, ...[...playback.track, ...playback.route].filter(isAfter.bind(null, shown.d))].map(toPoint);
-}
-
-/**
  * Copies just the coordinates, leaving out road distances and times
  */
 function toPoint(point: Point): Point {
@@ -279,4 +248,4 @@ function compareDistances(a: Along, b: Along): number {
 	return a.d - b.d;
 }
 
-export {extendTrack, getDistanceAlong, getDrawnAt, getKnownEnd, getKnownRoad, getPointAt, getRouteFrom, keepRoadUnderDevice, measureOnwards, restartTrack, toPoint};
+export {extendTrack, getDrawnAt, getKnownEnd, getKnownRoad, getPointAt, keepRoadUnderDevice, measureOnwards, restartTrack, toPoint};

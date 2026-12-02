@@ -2,7 +2,6 @@ syntax = "proto3";
 
 package atlas.v1;
 
-import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 service Tracking {
@@ -63,16 +62,6 @@ message Matched {
     bool jump = 6;
     repeated Point ahead = 7;
     double clear = 8;
-    bool on_route = 9;
-    Progress progress = 10;
-}
-
-message Progress {
-    google.protobuf.Duration remaining = 1;
-    double distance = 2;
-    bool arrived = 3;
-    bool rerouted = 4;
-    string polyline = 5;
 }
 
 message Road {

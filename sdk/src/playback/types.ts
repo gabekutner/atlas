@@ -56,14 +56,6 @@ type Late = {
 	late: number;
 };
 
-type Resting = {
-	/** How far along the road the device would come to rest on its own, in meters */
-	rest: number;
-
-	/** How far along the road the stop it's pulled to is, in meters */
-	stop: number;
-};
-
 type Bend = {
 	/** Where to draw the device */
 	position: Point;
@@ -104,9 +96,6 @@ type Drawn = {
 
 	/** How fast the device is drawn moving, in meters per second */
 	speed: number;
-
-	/** The rest of the route, starting at `position`. Empty without a route */
-	route: Point[];
 };
 
 type Playback = {
@@ -125,9 +114,6 @@ type Playback = {
 	/** The road the server expects next */
 	ahead: Along[];
 
-	/** The rest of the device's route, if it's following one */
-	route: Along[];
-
 	/** When and where the device went off the road, if it has */
 	offRoad: Away | null;
 
@@ -136,12 +122,6 @@ type Playback = {
 
 	/** The speed limit of the road, in meters per second */
 	limit: number;
-
-	/** Whether the device is following its route */
-	isOnRoute: boolean;
-
-	/** How far along the road each stop on the route is, in meters */
-	stops: number[];
 
 	/** Where the device must stop until the server sends more road, in meters along the road */
 	holdAt: number | null;
@@ -168,4 +148,4 @@ type Playback = {
 	now: number;
 };
 
-export type {Along, Anchor, Away, Bend, Drawn, Late, Placed, Playback, Resting, Shown, Slide, Speed};
+export type {Along, Anchor, Away, Bend, Drawn, Late, Placed, Playback, Shown, Slide, Speed};

@@ -4,7 +4,7 @@ import type Point from "@src/types/Point.ts";
 import {getPlaybackTime} from "./delay.ts";
 import {getCoastEnd, getOffsetAt, getReportedSpeed, getTravelled} from "./speed.ts";
 import {getDrawnAt, getKnownEnd} from "./track.ts";
-import type {Playback, Resting, Shown, Slide} from "./types.ts";
+import type {Playback, Shown, Slide} from "./types.ts";
 
 /**
  * Moves the drawn device on by `dt` seconds, easing towards where the device was at
@@ -69,51 +69,20 @@ function setOffRoad(playback: Playback, at: number, point: Point | undefined): v
 
 /**
  * Gets where along the road the device was at time `t`, kept on the known road
- * and pulled to any stop it's coming to rest at
  */
 function getDistanceAt(playback: Playback, t: number): number {
 	const d = getTravelled(playback, t) + getOffsetAt(playback, t);
-	return Math.min(Math.max(d + getPullTowardsStop(playback, d), playback.track[0].d), getKnownEnd(playback), getCoastEnd(playback, t));
-}
-
-/**
- * Gets how far to pull the device towards the stop it's coming to rest at, building
- * up as it nears the stop
- */
-function getPullTowardsStop(playback: Playback, d: number): number {
-	const resting = getResting(playback);
-	if (resting == null) {
-		return 0;
-	}
-
-	return (resting.stop - resting.rest) * Math.min(Math.max(1 - (resting.rest - d) / CONST.PLAYBACK.STOP_RAMP_METERS, 0), 1);
-}
-
-/**
- * Gets, for a device on a route coming to rest near a stop, where it would rest and
- * where it should stop instead
- */
-function getResting(playback: Playback): Resting | null {
-	const last = playback.speeds[playback.speeds.length - 1];
-	if (!playback.isOnRoute || !last || last.speed >= CONST.PLAYBACK.RESTING_SPEED) {
-		return null;
-	}
-
-	const rest = last.total + last.speed * CONST.PLAYBACK.COAST_SECONDS + getOffsetAt(playback, last.t);
-	const stop = playback.stops.reduce(getNearer.bind(null, rest), null as number | null);
-
-	return stop == null || Math.abs(stop - rest) > CONST.PLAYBACK.STOP_SNAP_METERS ? null : {rest, stop: stop - CONST.PLAYBACK.STOP_SHORT_METERS};
+	return Math.min(Math.max(d, playback.track[0].d), getKnownEnd(playback), getCoastEnd(playback, t));
 }
 
 /**
  * Gets where the device must stop. That's the end of the known road, short of a
- * fork, at a stop it's resting at, or at a hold
+ * fork, or at a hold
  */
 function getStopLine(playback: Playback): number {
 	const end = getKnownEnd(playback), ahead = playback.ahead, last = playback.track[playback.track.length - 1];
-	const isFork = !playback.isOnRoute && ahead.length > 1 && ahead[ahead.length - 1].d - last.d < CONST.PLAYBACK.AHEAD_LIMIT_METERS - 1;
-	const resting = getResting(playback);
-	const line = Math.min(isFork ? Math.max(end - CONST.PLAYBACK.CORNER_METERS, last.d) : end, resting ? resting.stop : Infinity);
+	const isFork = ahead.length > 1 && ahead[ahead.length - 1].d - last.d < CONST.PLAYBACK.AHEAD_LIMIT_METERS - 1;
+	const line = isFork ? Math.max(end - CONST.PLAYBACK.CORNER_METERS, last.d) : end;
 	return playback.holdAt == null ? line : Math.min(line, Math.max(playback.holdAt, last.d));
 }
 
@@ -159,13 +128,6 @@ function getSlidPosition(shown: Shown, slide: Slide, position: Point, now: numbe
 	}
 
 	return at;
-}
-
-/**
- * Gets whichever of `best` and `d` is nearer to `to`
- */
-function getNearer(to: number, best: number | null, d: number): number {
-	return best == null || Math.abs(d - to) < Math.abs(best - to) ? d : best;
 }
 
 export {drawDevice, setOffRoad};

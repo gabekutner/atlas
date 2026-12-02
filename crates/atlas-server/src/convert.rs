@@ -63,20 +63,9 @@ fn matched_of(m: &Matched) -> proto::Matched {
 	let (at, position, road) =
 		(Some(timestamp(m.at)), Some(point_of(m.position.point)), Some(road));
 	let (path, ahead) = (points_of(&m.path), points_of(&m.ahead));
-	let (heading, jump, clear, on_route) = (m.heading, m.jump, m.clear, m.on_route);
+	let (heading, jump, clear) = (m.heading, m.jump, m.clear);
 
-	proto::Matched {
-		at,
-		position,
-		road,
-		heading,
-		path,
-		jump,
-		ahead,
-		clear,
-		on_route,
-		progress: None,
-	}
+	proto::Matched { at, position, road, heading, path, jump, ahead, clear }
 }
 
 fn point_of(p: Point) -> proto::Point {

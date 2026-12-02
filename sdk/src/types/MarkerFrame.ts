@@ -13,13 +13,6 @@ type MarkerFrame = {
 
 	/** How fast the device is drawn moving, in meters per second */
 	speed: number;
-
-	/**
-     * The rest of the device's route, starting at `position`.
-     *
-     * Empty when the marker frame isn't following one
-     */
-	route: Point[];
 };
 
 export default MarkerFrame;

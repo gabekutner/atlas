@@ -1,18 +1,17 @@
 import type {Matched, Tracked} from "@connection/messages.ts";
 import {distance} from "@geometry/index.ts";
-import decodePolyline from "@geometry/polyline.ts";
 import CONST from "@src/CONST.ts";
 import {addLateness, getPlaybackTime, getTimeLeftRoad, updateDelay} from "./delay.ts";
 import {drawDevice, setOffRoad} from "./draw.ts";
 import {addSpeed, getReportedSpeed, getTravelled, isRecent} from "./speed.ts";
-import {extendTrack, getDistanceAlong, getRouteFrom, keepRoadUnderDevice, measureOnwards, restartTrack, toPoint} from "./track.ts";
+import {extendTrack, keepRoadUnderDevice, measureOnwards, restartTrack, toPoint} from "./track.ts";
 import type {Drawn, Playback} from "./types.ts";
 
 /**
  * Creates a playback that draws nothing until its first update
  */
 function createPlayback(minimumDelaySeconds?: number): Playback {
-	return {least: minimumDelaySeconds ?? CONST.PLAYBACK.LEAST_DELAY_SECONDS, delay: null, shown: null, track: [], ahead: [], route: [], offRoad: null, clearEnd: null, limit: Infinity, isOnRoute: false, stops: [], holdAt: null, speeds: [], anchors: [], lastFrame: 0, lateness: [], lastArrival: 0, catchingUp: 0, now: 0};
+	return {least: minimumDelaySeconds ?? CONST.PLAYBACK.LEAST_DELAY_SECONDS, delay: null, shown: null, track: [], ahead: [], offRoad: null, clearEnd: null, limit: Infinity, holdAt: null, speeds: [], anchors: [], lastFrame: 0, lateness: [], lastArrival: 0, catchingUp: 0, now: 0};
 }
 
 /**
@@ -47,17 +46,16 @@ function drawFrame(playback: Playback, now: number): Drawn | null {
 	updateDelay(playback, dt);
 	const shown = drawDevice(playback, now, dt);
 
-	return {position: toPoint(shown.position), heading: shown.heading, speed: shown.speed, route: getRouteFrom(playback, shown)};
+	return {position: toPoint(shown.position), heading: shown.heading, speed: shown.speed};
 }
 
 /**
- * Adds the road a matched update drove, and takes the road ahead, the route and
- * the stops from it
+ * Adds the road a matched update drove, and takes the road ahead from it
  */
 function addMatched(playback: Playback, matched: Matched): void {
 	const at = Date.parse(matched.at), position = matched.position;
 	const last = playback.track[playback.track.length - 1];
-	addLateness(playback, playback.isOnRoute ? playback.now : last && !matched.jump ? getTimeLeftRoad(playback, last.t, at) : at);
+	addLateness(playback, last && !matched.jump ? getTimeLeftRoad(playback, last.t, at) : at);
 
 	const road = [...(matched.path ?? []), position];
 	if (!last || matched.jump) {
@@ -75,20 +73,10 @@ function addMatched(playback: Playback, matched: Matched): void {
 	playback.track = playback.track.filter(isRecent.bind(null, at));
 	const before = last ? [last, ...playback.ahead] : [];
 	playback.ahead = measureOnwards(playback, matched.ahead ?? []);
-	playback.route = matched.progress?.polyline ? measureOnwards(playback, decodePolyline(matched.progress.polyline)) : [];
 	playback.clearEnd = matched.clear && matched.clear > 0 ? end.d + matched.clear : null;
 	playback.limit = matched.road?.speedLimit && matched.road.speedLimit > 0 ? matched.road.speedLimit : Infinity;
-	playback.isOnRoute = Boolean(matched.onRoute);
-	playback.stops = (matched.stops ?? []).map(getDistanceAlong.bind(null, playback)).filter(isNumber);
 	playback.holdAt = playback.ahead.length ? null : playback.holdAt;
 	keepRoadUnderDevice(playback, before);
-}
-
-/**
- * Whether a stop was close enough to the road to get a distance along it
- */
-function isNumber(value: number | null): value is number {
-	return typeof value === "number";
 }
 
 export type {Drawn, Playback};
