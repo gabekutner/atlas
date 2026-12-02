@@ -20,7 +20,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use atlas_bucket::{Bucket, Keys, SCHEME};
+use atlas_bucket::{Bucket, SCHEME};
 use atlas_reader::Tiles;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -29,7 +29,7 @@ use tonic::service::interceptor::InterceptedService;
 use crate::devices::{Devices, IDLE_AFTER};
 use crate::key::Key;
 use crate::proto::tracking_server::TrackingServer;
-use crate::token::Keys as Tokens;
+use crate::token::Keys;
 use crate::tracking::Tracking;
 use crate::watching::{HEARTBEAT_EVERY, Watching};
 
@@ -74,7 +74,7 @@ async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
 	let tracking = TrackingServer::new(Tracking::new(Devices::new(tiles, redis, IDLE_AFTER)));
 	let tracking = tracking.max_decoding_message_size(REPORT_LIMIT);
 	let tracking = InterceptedService::new(tracking, Key::new(&key));
-	let keys = Tokens::new(secret.as_bytes())?;
+	let keys = Keys::new(secret.as_bytes())?;
 	let watching = Watching::start(&client, keys, HEARTBEAT_EVERY).await?;
 	let (stopping, stop) = watch::channel(());
 
@@ -107,18 +107,12 @@ fn opened(tiles: &str) -> Result<Tiles, Box<dyn Error>> {
 		return Ok(Tiles::open(Path::new(tiles), TILES_IDLE)?);
 	}
 
-	let endpoint = required("ATLAS_BUCKET_ENDPOINT", "reach the bucket")?;
-	let (id, secret) = (
-		required("ATLAS_BUCKET_KEY", "read the bucket")?,
-		required("ATLAS_BUCKET_SECRET", "read the bucket")?,
-	);
-	let keys = Keys { id, secret, region: setting("ATLAS_BUCKET_REGION", "auto") };
 	let megabytes: u64 = setting("ATLAS_CACHE_LIMIT", "1024").parse()?;
 	let cache = std::env::var("ATLAS_CACHE").ok().filter(|cache| !cache.is_empty());
 	let cache = cache.map_or_else(|| std::env::temp_dir().join("atlas"), PathBuf::from);
 
 	std::fs::create_dir_all(&cache)?;
-	let bucket = Bucket::open(&endpoint, tiles, keys)?;
+	let bucket = Bucket::named(tiles)?;
 
 	Ok(Tiles::fetched(Box::new(bucket), &cache, megabytes << 20, TILES_IDLE)?)
 }
@@ -127,18 +121,12 @@ fn redis_address(given: &str) -> String {
 	if given.contains("://") { given.to_string() } else { format!("redis://{given}") }
 }
 
-fn required(name: &str, purpose: &str) -> Result<String, String> {
+fn secret(name: &str, purpose: &str) -> Result<String, String> {
 	let value = std::env::var(name).unwrap_or_default();
 
 	if value.is_empty() {
 		return Err(format!("{name} is needed to {purpose}"));
 	}
-
-	Ok(value)
-}
-
-fn secret(name: &str, purpose: &str) -> Result<String, String> {
-	let value = required(name, purpose)?;
 
 	if value.len() < SHORTEST_SECRET {
 		return Err(format!("{name} needs at least {SHORTEST_SECRET} characters"));

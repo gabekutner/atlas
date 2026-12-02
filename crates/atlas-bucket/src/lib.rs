@@ -24,6 +24,14 @@ pub struct Bucket {
 }
 
 impl Bucket {
+	pub fn named(named: &str) -> Result<Bucket> {
+		let endpoint = required("ATLAS_BUCKET_ENDPOINT")?;
+		let (id, secret) = (required("ATLAS_BUCKET_KEY")?, required("ATLAS_BUCKET_SECRET")?);
+		let region = std::env::var("ATLAS_BUCKET_REGION").ok().filter(|region| !region.is_empty());
+
+		Bucket::open(&endpoint, named, Keys { id, secret, region: region.unwrap_or("auto".into()) })
+	}
+
 	pub fn open(endpoint: &str, named: &str, keys: Keys) -> Result<Bucket> {
 		let endpoint = endpoint.trim_end_matches('/');
 		let host = endpoint.split_once("://").map(|(_, host)| host).filter(|host| !host.is_empty());
@@ -44,6 +52,19 @@ impl Bucket {
 		let folder = format!("/{}/", folder.trim_end_matches('/'));
 
 		Ok(Bucket { agent, endpoint, host, folder, keys })
+	}
+
+	pub fn write(&self, name: &str, data: &[u8]) -> Result<()> {
+		let path = sign::encoded(&format!("{}{name}", self.folder));
+		let signed = self.keys.sign("PUT", &self.host, &path, data, now());
+		let request = self
+			.agent
+			.put(format!("{}{path}", self.endpoint))
+			.header("x-amz-date", &signed.stamp)
+			.header("x-amz-content-sha256", &signed.hash)
+			.header("authorization", &signed.authorization);
+
+		request.send(data).map(|_| ()).map_err(|error| failure("writing", name, error))
 	}
 
 	fn get(&self, name: &str) -> Result<impl Read> {
@@ -76,6 +97,19 @@ impl Fetch for Bucket {
 	}
 }
 
+fn required(name: &str) -> Result<String> {
+	let value = std::env::var(name).unwrap_or_default();
+
+	if value.is_empty() {
+		return Err(Error::new(
+			ErrorKind::InvalidInput,
+			format!("{name} is needed to use a bucket"),
+		));
+	}
+
+	Ok(value)
+}
+
 fn failure(doing: &str, name: &str, error: ureq::Error) -> Error {
 	match error {
 		ureq::Error::StatusCode(404) => {
@@ -85,7 +119,7 @@ fn failure(doing: &str, name: &str, error: ureq::Error) -> Error {
 			let reason = format!("{doing} {name}: the bucket turned its keys away");
 			Error::new(ErrorKind::PermissionDenied, reason)
 		}
-		other => Error::other(format!("{doing} {name} from the bucket: {other}")),
+		other => Error::other(format!("{doing} {name} in the bucket: {other}")),
 	}
 }
 
