@@ -2,7 +2,7 @@ name: test-sdk
 
 on:
   push:
-    branches: [master, stable-*]
+    branches: [master, dev, stable-*]
     paths: ["sdk/**", ".github/workflows/lint-sdk.yml"]
   pull_request:
     branches: [master, stable-*]
