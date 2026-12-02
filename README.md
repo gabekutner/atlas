@@ -10,4 +10,4 @@
 
 Atlas is a map engine you host yourself. It takes any stream of live locations, cleans and smooths it, snaps it to roads, and shows it as a marker moving smoothly on a map. Everything comes from OpenStreetMap data that it turns into compact files ahead of time.
 
-It exists because there is nothing to install that does this. Mapbox will match a phone's own location on that phone and charge per user, but an app that shows somebody else's location on a map has to build the matching itself. Atlas runs on your own server instead, so the only cost is the machine
+It exists because there is nothing to install that does this. Mapbox will match a phone's own location on that phone and charge per user, but an app that shows somebody else's location on a map has to build the matching itself. Atlas is built to fill this exact gap, and it runs on your own server so the only cost is hosting.
