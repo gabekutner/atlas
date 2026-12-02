@@ -1,8 +1,7 @@
-The `atlas-builder` create turns an OpenStreetMap extract into the files the rest of this repository reads from. It reads the extract once per step instead of loading it all at once, so it can build anything from a city to the planet on a machine with enough disk space.
+The `atlas-builder` crate turns an OpenStreetMap extract into the files the rest of this repository reads from. It reads the extract once per step instead of loading it all at once, so it can build anything from a city to the planet on a machine with enough disk space.
 
-It writes:
+It writes road files, cut into squares of the map, for looking up roads. When asked to with `--include`, it also writes:
 
-* road files, cut into squares of the map, for looking up roads and routing
 * a `cells` folder, the map cut into cells with the time it takes to cross each one, so long routes don't have to search every road
 * a `places` folder for searching by name
 
@@ -20,4 +19,10 @@ Git ignores the `data/` folder at the root of the repository, so it's a good pla
 cargo run --release -p atlas-builder -- data/SanFrancisco.osm.pbf data/SanFrancisco
 ```
 
-The output folder holds the road files, with `cells/` and `places/` inside it. Each folder has a `manifest` listing its files and the build they came from.
+To build the `cells` or `places` folder as well, add `--include` for each one:
+
+```bash
+cargo run --release -p atlas-builder -- data/SanFrancisco.osm.pbf data/SanFrancisco --include=cells --include=places
+```
+
+The output folder holds the road files, with `cells/` and `places/` inside it when they were included. Each folder has a `manifest` listing its files and the build they came from.
