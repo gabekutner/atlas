@@ -2,7 +2,8 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use atlas_match::clean::Report;
+use atlas_match::clean::{Reason, Report};
+use atlas_match::tracking::Update;
 use atlas_reader::Tiles;
 use redis::aio::MultiplexedConnection;
 use redis::{AsyncCommands, RedisError, Script};
@@ -70,14 +71,10 @@ impl Devices {
 	pub async fn report(&self, id: &str, report: &Report) -> Result<ReportResponse, Failure> {
 		for _ in 0..SAVE_ATTEMPTS {
 			let stored: Option<Vec<u8>> = self.redis.clone().get(format!("{DEVICE}{id}")).await?;
-			let mut device = match &stored {
-				Some(data) => Device::load(Arc::clone(&self.tiles), data)?,
-				None => Device::new(Arc::clone(&self.tiles)),
-			};
-
-			let outcome = device.report(report)?;
-			let mut saving =
-				Saving { data: device.save(), update: String::new(), matched: String::new() };
+			let (tiles, given) = (Arc::clone(&self.tiles), (stored.clone(), report.clone()));
+			let matching = tokio::task::spawn_blocking(move || matched(tiles, given.0, &given.1));
+			let (data, outcome) = matching.await.map_err(io::Error::other)??;
+			let mut saving = Saving { data, update: String::new(), matched: String::new() };
 
 			let response = match outcome {
 				Err(reason) => rejected(reason),
@@ -143,6 +140,19 @@ impl Devices {
 
 		Ok(done == 1)
 	}
+}
+
+type Matching = (Vec<u8>, Result<Update, Reason>);
+
+fn matched(tiles: Arc<Tiles>, stored: Option<Vec<u8>>, report: &Report) -> io::Result<Matching> {
+	let mut device = match &stored {
+		Some(data) => Device::load(tiles, data)?,
+		None => Device::new(tiles),
+	};
+
+	let outcome = device.report(report)?;
+
+	Ok((device.save(), outcome))
 }
 
 impl From<RedisError> for Failure {
