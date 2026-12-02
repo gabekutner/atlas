@@ -9,3 +9,10 @@ ATLAS_BUCKET_ENDPOINT=https://<account>.r2.cloudflarestorage.com ATLAS_BUCKET_KE
 ```
 
 Only the road files are sent. The `cells` and `places` folders stay behind, since nothing reads them from a bucket.
+
+
+### Updating the tiles
+
+When the map data has changed, build the new extract with `atlas-builder`, upload it the same way, and restart `atlas-server`. Every build gets a number of its own from the clock, so the upload lands beside the last one, and a server already running carries on with the build it started on until it's restarted. A device that was being tracked on the old build starts afresh on the new one. Once no server is on the old build, its folder can be deleted from the bucket.
+
+When the format of the tiles has changed, a server from before the change can't read the new tiles and a server from after it can't read the old ones. Upload the new tiles to a folder of their own, such as `s3://<bucket>/v2`, and start the new server on that folder. The old server keeps reading the old folder until it's replaced, and then the old folder can be deleted.

@@ -6,18 +6,20 @@ use atlas_match::network::Mode;
 use atlas_match::tracking::{Tracker, Update};
 use atlas_reader::Tiles;
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 pub struct Device {
+	build: u64,
 	cleaner: Cleaner,
 	tracker: Tracker,
 }
 
 impl Device {
 	pub fn new(tiles: Arc<Tiles>) -> Device {
+		let build = tiles.build();
 		let tracker = Tracker::new(tiles, Mode::Driving).expect("driving can always be tracked");
 
-		Device { cleaner: Cleaner::new(Limits::default()), tracker }
+		Device { build, cleaner: Cleaner::new(Limits::default()), tracker }
 	}
 
 	pub fn load(tiles: Arc<Tiles>, data: &[u8]) -> Result<Device> {
@@ -27,11 +29,15 @@ impl Device {
 			return Ok(Device::new(tiles));
 		}
 
-		let (cleaner, tracker): (Cleaner, Vec<u8>) =
+		let (build, cleaner, tracker): (u64, Cleaner, Vec<u8>) =
 			postcard::from_bytes(rest).map_err(unreadable)?;
 
+		if build != tiles.build() {
+			return Ok(Device::new(tiles));
+		}
+
 		match Tracker::restore(Arc::clone(&tiles), &tracker)? {
-			Some(tracker) => Ok(Device { cleaner, tracker }),
+			Some(tracker) => Ok(Device { build, cleaner, tracker }),
 			None => Ok(Device::new(tiles)),
 		}
 	}
@@ -44,7 +50,7 @@ impl Device {
 	}
 
 	pub fn save(&self) -> Vec<u8> {
-		let saved = (VERSION, &self.cleaner, self.tracker.save());
+		let saved = (VERSION, self.build, &self.cleaner, self.tracker.save());
 
 		postcard::to_allocvec(&saved).expect("a device can always be saved")
 	}
@@ -69,6 +75,17 @@ mod tests {
 		let older = loaded.report(&along(10.0, -6.0)).unwrap();
 
 		assert_eq!(older.err(), Some(Reason::OutOfOrder));
+	}
+
+	#[test]
+	fn a_device_saved_on_another_build_of_the_map_starts_afresh() {
+		let tiles = atlas_match::testmap::elm();
+		let mut device = Device::new(Arc::clone(&tiles));
+		device.report(&along(20.0, -5.0)).unwrap().unwrap();
+		device.build += 1;
+
+		let mut fresh = Device::load(tiles, &device.save()).unwrap();
+		assert!(fresh.report(&along(10.0, -6.0)).unwrap().is_ok());
 	}
 
 	#[test]

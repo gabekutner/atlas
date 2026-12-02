@@ -23,7 +23,6 @@ The server answers gRPC on port 50051 and viewers on port 8080, and expects Redi
 ATLAS_KEY=<key> ATLAS_WATCH_SECRET=<secret> ATLAS_REDIS=localhost:6380 cargo run --release -p atlas-server -- data/tiles
 ```
 
-
 ### Tiles from a bucket
 
 Instead of a folder, the server can be given a bucket the tiles were uploaded to:
