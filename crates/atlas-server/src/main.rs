@@ -1,6 +1,7 @@
 mod convert;
 mod device;
 mod devices;
+mod key;
 mod messages;
 #[allow(clippy::all)]
 mod proto;
@@ -24,12 +25,14 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::devices::{Devices, IDLE_AFTER};
+use crate::key::Key;
 use crate::proto::tracking_server::TrackingServer;
 use crate::token::Keys;
 use crate::tracking::Tracking;
 use crate::watching::{HEARTBEAT_EVERY, Watching};
 
 const TILES_IDLE: Duration = Duration::from_secs(30);
+const SHORTEST_SECRET: usize = 32;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -50,8 +53,8 @@ async fn main() -> ExitCode {
 }
 
 async fn serve(tiles: &Path) -> Result<(), Box<dyn Error>> {
-	let secret = std::env::var("ATLAS_WATCH_SECRET").ok().filter(|secret| !secret.is_empty());
-	let secret = secret.ok_or("ATLAS_WATCH_SECRET is needed to check the tokens viewers bring")?;
+	let key = secret("ATLAS_KEY", "check the key callers bring")?;
+	let secret = secret("ATLAS_WATCH_SECRET", "check the tokens viewers bring")?;
 
 	let tiles = Arc::new(Tiles::open(tiles, TILES_IDLE)?);
 	let cache = setting("ATLAS_REDIS", "localhost:6379");
@@ -64,7 +67,8 @@ async fn serve(tiles: &Path) -> Result<(), Box<dyn Error>> {
 	let api_address: SocketAddr = setting("ATLAS_ADDRESS", "0.0.0.0:50051").parse()?;
 	let watch_on = TcpListener::bind(setting("ATLAS_WATCH_ADDRESS", "0.0.0.0:8080")).await?;
 
-	let tracking = TrackingServer::new(Tracking::new(Devices::new(tiles, redis, IDLE_AFTER)));
+	let tracking = Tracking::new(Devices::new(tiles, redis, IDLE_AFTER));
+	let tracking = TrackingServer::with_interceptor(tracking, Key::new(&key));
 	let watching = Watching::start(&client, Keys::new(secret.as_bytes())?, HEARTBEAT_EVERY).await?;
 	let (stopping, stop) = watch::channel(());
 
@@ -90,6 +94,20 @@ async fn serve(tiles: &Path) -> Result<(), Box<dyn Error>> {
 	viewers?;
 
 	Ok(())
+}
+
+fn secret(name: &str, purpose: &str) -> Result<String, String> {
+	let value = std::env::var(name).unwrap_or_default();
+
+	if value.is_empty() {
+		return Err(format!("{name} is needed to {purpose}"));
+	}
+
+	if value.len() < SHORTEST_SECRET {
+		return Err(format!("{name} needs at least {SHORTEST_SECRET} characters"));
+	}
+
+	Ok(value)
 }
 
 fn setting(name: &str, otherwise: &str) -> String {

@@ -1,4 +1,4 @@
-The `atlas-server` crate serves live map matching. Phones, or the backend they report to, call the `Tracking` service in `proto/atlas/v1/tracking.proto` over gRPC. 
+The `atlas-server` crate serves live map matching. The backend that phones report to calls the `Tracking` service in `proto/atlas/v1/tracking.proto` over gRPC, bringing its key with every call.
 
 * `Report` sends a location and gets back where the device is and, once settled, the road it's on. 
 * `Forget` drops a device. 
@@ -12,11 +12,13 @@ To run it, start Redis, then start the server with a tiles folder made by `atlas
 
 ```
 redis-server --daemonize yes
-ATLAS_WATCH_SECRET=change-me cargo run --release -p atlas-server -- data/tiles
+ATLAS_KEY=<key> ATLAS_WATCH_SECRET=<secret> cargo run --release -p atlas-server -- data/tiles
 ```
 
-`ATLAS_WATCH_SECRET` is the secret that viewer tokens are signed with, and the server won't start without it. The server answers gRPC on port 50051 and viewers on port 8080, and expects Redis on `localhost:6379`. To change these, set `ATLAS_ADDRESS`, `ATLAS_WATCH_ADDRESS` or `ATLAS_REDIS` the same way as the secret, for example:
+`ATLAS_KEY` is the key every gRPC call has to bring, in an `authorization` header as `Bearer <key>`. `ATLAS_WATCH_SECRET` is the secret that viewer tokens are signed with. Each needs at least 32 characters, and the server won't start without both. `openssl rand -hex 32` makes one.
+
+The server answers gRPC on port 50051 and viewers on port 8080, and expects Redis on `localhost:6379`. To change these, set `ATLAS_ADDRESS`, `ATLAS_WATCH_ADDRESS` or `ATLAS_REDIS` the same way, for example:
 
 ```
-ATLAS_WATCH_SECRET=change-me ATLAS_REDIS=localhost:6380 cargo run --release -p atlas-server -- data/tiles
+ATLAS_KEY=<key> ATLAS_WATCH_SECRET=<secret> ATLAS_REDIS=localhost:6380 cargo run --release -p atlas-server -- data/tiles
 ```
