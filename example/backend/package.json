@@ -1,0 +1,20 @@
+{
+    "name": "atlas-example-backend",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "start": "node index.ts",
+        "typecheck": "tsc"
+    },
+    "dependencies": {
+        "@grpc/grpc-js": "^1.14.7",
+        "@grpc/proto-loader": "^0.8.1"
+    },
+    "devDependencies": {
+        "@types/node": "^26.6.6",
+        "typescript": "^5.9.3"
+    },
+    "allowScripts": {
+        "protobufjs": false
+    }
+}
