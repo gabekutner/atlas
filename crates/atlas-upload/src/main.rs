@@ -47,6 +47,8 @@ fn upload(dir: &Path, named: &str) -> std::result::Result<(), Box<dyn Error>> {
 	let (next, failed) = (AtomicUsize::new(0), AtomicBool::new(false));
 	let sender = Sender { bucket: &bucket, dir, build, names: &names, next, failed };
 
+	sender.send(manifest::NAME)?;
+
 	std::thread::scope(|scope| {
 		let workers: Vec<_> = (0..WORKERS).map(|_| scope.spawn(|| sender.work())).collect();
 		let done = workers.into_iter().map(|worker| worker.join().expect("a worker finishes"));
@@ -54,7 +56,6 @@ fn upload(dir: &Path, named: &str) -> std::result::Result<(), Box<dyn Error>> {
 		done.collect::<Result<Vec<()>>>()
 	})?;
 
-	sender.send(manifest::NAME)?;
 	bucket.write(LATEST, format!("{build}\n").as_bytes())?;
 	println!("uploaded {} tiles to {named} as build {build}", names.len());
 

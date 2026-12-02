@@ -6,7 +6,8 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use atlas_reader::fetch::Fetch;
-use ureq::Agent;
+use ureq::http::Response;
+use ureq::{Agent, Body};
 
 pub use crate::sign::Keys;
 
@@ -47,7 +48,8 @@ impl Bucket {
 		};
 
 		let within = Agent::config_builder().timeout_connect(Some(CONNECT_WITHIN));
-		let agent = within.timeout_global(Some(ANSWER_WITHIN)).build().into();
+		let within = within.timeout_global(Some(ANSWER_WITHIN)).http_status_as_error(false);
+		let agent = within.build().into();
 		let (endpoint, host) = (endpoint.to_string(), host.to_string());
 		let folder = format!("/{}/", folder.trim_end_matches('/'));
 
@@ -64,7 +66,7 @@ impl Bucket {
 			.header("x-amz-content-sha256", &signed.hash)
 			.header("authorization", &signed.authorization);
 
-		request.send(data).map(|_| ()).map_err(|error| failure("writing", name, error))
+		answered("writing", name, request.send(data)).map(|_| ())
 	}
 
 	fn get(&self, name: &str) -> Result<impl Read> {
@@ -77,10 +79,7 @@ impl Bucket {
 			.header("x-amz-content-sha256", &signed.hash)
 			.header("authorization", &signed.authorization);
 
-		match request.call() {
-			Ok(response) => Ok(response.into_body().into_reader()),
-			Err(error) => Err(failure("reading", name, error)),
-		}
+		Ok(answered("reading", name, request.call())?.into_body().into_reader())
 	}
 }
 
@@ -110,17 +109,39 @@ fn required(name: &str) -> Result<String> {
 	Ok(value)
 }
 
-fn failure(doing: &str, name: &str, error: ureq::Error) -> Error {
-	match error {
-		ureq::Error::StatusCode(404) => {
-			Error::new(ErrorKind::NotFound, format!("the bucket has no {name}"))
-		}
-		ureq::Error::StatusCode(401 | 403) => {
-			let reason = format!("{doing} {name}: the bucket turned its keys away");
-			Error::new(ErrorKind::PermissionDenied, reason)
-		}
-		other => Error::other(format!("{doing} {name} in the bucket: {other}")),
+fn answered(
+	doing: &str,
+	name: &str,
+	answer: std::result::Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>> {
+	let mut response = match answer {
+		Ok(response) if response.status().is_success() => return Ok(response),
+		Ok(response) => response,
+		Err(error) => return Err(Error::other(format!("{doing} {name} in the bucket: {error}"))),
+	};
+
+	let said = response.body_mut().read_to_string().unwrap_or_default();
+	let (status, code) = (response.status().as_u16(), within(&said, "Code"));
+	let kind = match status {
+		404 => ErrorKind::NotFound,
+		401 | 403 => ErrorKind::PermissionDenied,
+		_ => ErrorKind::Other,
+	};
+
+	if code == "NoSuchKey" {
+		return Err(Error::new(kind, format!("the bucket has no {name}")));
 	}
+
+	let reason =
+		format!("{doing} {name}: the bucket answered {status} {code} {}", within(&said, "Message"));
+
+	Err(Error::new(kind, reason.trim_end().to_string()))
+}
+
+fn within<'a>(said: &'a str, tag: &str) -> &'a str {
+	let inside = said.split_once(&format!("<{tag}>")).map(|(_, after)| after);
+
+	inside.and_then(|after| after.split_once(&format!("</{tag}>"))).map_or("", |(inside, _)| inside)
 }
 
 fn now() -> u64 {
@@ -148,6 +169,17 @@ mod tests {
 			(nested.host.as_str(), nested.folder.as_str()),
 			("localhost:9000", "/tiles/usa/")
 		);
+	}
+
+	#[test]
+	fn the_buckets_own_words_are_read_out_of_its_answer() {
+		let said = "<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>";
+
+		assert_eq!(
+			(within(said, "Code"), within(said, "Message")),
+			("AccessDenied", "Access Denied")
+		);
+		assert_eq!(within("nothing useful", "Code"), "");
 	}
 
 	#[test]
