@@ -176,23 +176,15 @@ mod tests {
 	use crate::devices::{Devices, IDLE_AFTER};
 	use crate::testing::{Redis, along, token};
 	use crate::token::Keys;
-	use crate::watching::{BEHIND, FULL};
+	use crate::watching::BEHIND;
 
 	const SECRET: &[u8] = b"test-secret";
 
 	struct Viewer(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
 	async fn watched(redis: &Redis, heartbeat: Duration) -> (SocketAddr, Watching) {
-		watched_up_to(redis, heartbeat, 100).await
-	}
-
-	async fn watched_up_to(
-		redis: &Redis,
-		heartbeat: Duration,
-		limit: usize,
-	) -> (SocketAddr, Watching) {
 		let keys = Keys::new(SECRET).unwrap();
-		let watching = Watching::start(&redis.client, keys, heartbeat, limit).await.unwrap();
+		let watching = Watching::start(&redis.client, keys, heartbeat).await.unwrap();
 		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 		let address = listener.local_addr().unwrap();
 
@@ -340,20 +332,6 @@ mod tests {
 		viewer.send(Message { token, ..Message::named("authorize") }).await;
 
 		assert_eq!(viewer.closed_with().await, UNAUTHORIZED);
-	}
-
-	#[tokio::test]
-	async fn a_viewer_arriving_when_the_server_is_full_is_turned_away() {
-		let Some(redis) = Redis::start() else { return };
-		let (address, _watching) = watched_up_to(&redis, Duration::from_secs(60), 1).await;
-		let mut first = Viewer::connect(address).await;
-		first.watching(&["car"]).await;
-
-		assert_eq!(Viewer::connect(address).await.closed_with().await, FULL);
-
-		drop(first);
-		tokio::time::sleep(Duration::from_millis(200)).await;
-		Viewer::connect(address).await.watching(&["car"]).await;
 	}
 
 	#[tokio::test]

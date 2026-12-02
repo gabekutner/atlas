@@ -70,13 +70,11 @@ async fn serve(tiles: &Path) -> Result<(), Box<dyn Error>> {
 	let api_address: SocketAddr = setting("ATLAS_ADDRESS", "0.0.0.0:50051").parse()?;
 	let watch_on = TcpListener::bind(setting("ATLAS_WATCH_ADDRESS", "0.0.0.0:8080")).await?;
 
-	let limit: usize = setting("ATLAS_WATCH_LIMIT", "10000").parse()?;
-
 	let tracking = TrackingServer::new(Tracking::new(Devices::new(tiles, redis, IDLE_AFTER)));
 	let tracking = tracking.max_decoding_message_size(REPORT_LIMIT);
 	let tracking = InterceptedService::new(tracking, Key::new(&key));
 	let keys = Keys::new(secret.as_bytes())?;
-	let watching = Watching::start(&client, keys, HEARTBEAT_EVERY, limit).await?;
+	let watching = Watching::start(&client, keys, HEARTBEAT_EVERY).await?;
 	let (stopping, stop) = watch::channel(());
 
 	println!("gRPC on {api_address}, watching on {}", watch_on.local_addr()?);
