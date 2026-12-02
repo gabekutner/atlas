@@ -39,7 +39,7 @@ const REPORT_LIMIT: usize = 4 << 10;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+	let arguments: Vec<String> = std::env::args().skip(1).collect();
 	let tiles = match &arguments[..] {
 		[] => setting("ATLAS_TILES", ""),
 		[tiles] => tiles.clone(),
