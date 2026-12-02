@@ -111,6 +111,6 @@ mod tests {
 		data[0] = 99;
 
 		assert!(Tracker::restore(testmap::elm(), &data).unwrap().is_none());
-		assert!(Tracker::restore(testmap::elm(), &[1, 255]).is_err());
+		assert!(Tracker::restore(testmap::elm(), &[VERSION as u8, 255]).is_err());
 	}
 }

@@ -57,8 +57,9 @@ async fn serve(tiles: &Path) -> Result<(), Box<dyn Error>> {
 	let secret = secret("ATLAS_WATCH_SECRET", "check the tokens viewers bring")?;
 
 	let tiles = Arc::new(Tiles::open(tiles, TILES_IDLE)?);
-	let cache = setting("ATLAS_REDIS", "localhost:6379");
-	let client = redis::Client::open(format!("redis://{cache}"))?;
+	let _ = rustls::crypto::ring::default_provider().install_default();
+	let client = redis::Client::open(redis_address(&setting("ATLAS_REDIS", "localhost:6379")))?;
+	let cache = client.get_connection_info().addr().to_string();
 	let redis = client
 		.get_multiplexed_async_connection()
 		.await
@@ -94,6 +95,10 @@ async fn serve(tiles: &Path) -> Result<(), Box<dyn Error>> {
 	viewers?;
 
 	Ok(())
+}
+
+fn redis_address(given: &str) -> String {
+	if given.contains("://") { given.to_string() } else { format!("redis://{given}") }
 }
 
 fn secret(name: &str, purpose: &str) -> Result<String, String> {

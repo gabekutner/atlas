@@ -17,7 +17,7 @@ ATLAS_KEY=<key> ATLAS_WATCH_SECRET=<secret> cargo run --release -p atlas-server 
 
 `ATLAS_KEY` is the key every gRPC call has to bring, in an `authorization` header as `Bearer <key>`. `ATLAS_WATCH_SECRET` is the secret that viewer tokens are signed with. Each needs at least 32 characters, and the server won't start without both. `openssl rand -hex 32` makes one.
 
-The server answers gRPC on port 50051 and viewers on port 8080, and expects Redis on `localhost:6379`. To change these, set `ATLAS_ADDRESS`, `ATLAS_WATCH_ADDRESS` or `ATLAS_REDIS` the same way, for example:
+The server answers gRPC on port 50051 and viewers on port 8080, and expects Redis on `localhost:6379`. To change these, set `ATLAS_ADDRESS`, `ATLAS_WATCH_ADDRESS` or `ATLAS_REDIS` the same way. `ATLAS_REDIS` also takes a full address, such as `rediss://:<password>@host:6379`, for a Redis that needs a password or an encrypted connection. For example:
 
 ```
 ATLAS_KEY=<key> ATLAS_WATCH_SECRET=<secret> ATLAS_REDIS=localhost:6380 cargo run --release -p atlas-server -- data/tiles
