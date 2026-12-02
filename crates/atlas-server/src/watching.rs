@@ -74,7 +74,10 @@ impl Watching {
 	}
 
 	pub fn router(self) -> Router {
-		Router::new().route("/subscribe", get(upgrade)).with_state(self)
+		Router::new()
+			.route("/subscribe", get(upgrade))
+			.route("/health", get(healthy))
+			.with_state(self)
 	}
 
 	pub fn keys(&self) -> &Keys {
@@ -198,6 +201,10 @@ impl Viewer {
 
 		self.stop.send_if_modified(|stopped| stopped.is_none() && stopped.replace(close).is_none());
 	}
+}
+
+async fn healthy() -> &'static str {
+	"ok"
 }
 
 async fn upgrade(State(watching): State<Watching>, socket: WebSocketUpgrade) -> Response {

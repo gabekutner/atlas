@@ -1,0 +1,21 @@
+services:
+  atlas:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ATLAS_REDIS: redis://redis:6379
+    ports:
+      - "8080:8080"
+      - "127.0.0.1:50051:50051"
+    volumes:
+      - cache:/cache
+    depends_on:
+      - redis
+
+  redis: 
+    image: redis:7-alpine
+    restart: unless-stopped
+
+volumes:
+  cache:

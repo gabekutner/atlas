@@ -4,3 +4,6 @@ data/
 
 # sdk auto-generated
 sdk/node_modules/
+
+# secrets
+.env

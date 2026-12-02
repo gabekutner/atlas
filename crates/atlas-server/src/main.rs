@@ -39,14 +39,19 @@ const REPORT_LIMIT: usize = 4 << 10;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-	let arguments: Vec<String> = std::env::args().collect();
-
-	let [_, tiles] = &arguments[..] else {
-		eprintln!("usage: atlas-server <tiles folder or s3://bucket>");
-		return ExitCode::from(2);
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+	let tiles = match &arguments[..] {
+		[] => setting("ATLAS_TILES", ""),
+		[tiles] => tiles.clone(),
+		_ => String::new(),
 	};
 
-	match serve(tiles).await {
+	if tiles.is_empty() {
+		eprintln!("usage: atlas-server <tiles folder or s3://bucket>, or set ATLAS_TILES");
+		return ExitCode::from(2);
+	}
+
+	match serve(&tiles).await {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(error) => {
 			eprintln!("{error}");

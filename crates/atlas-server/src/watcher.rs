@@ -335,6 +335,22 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn the_health_check_answers_ok() {
+		use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+		let Some(redis) = Redis::start() else { return };
+		let (address, _watching) = watched(&redis, Duration::from_secs(60)).await;
+		let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+		let request = "GET /health HTTP/1.1\r\nhost: atlas\r\nconnection: close\r\n\r\n";
+		let mut answer = String::new();
+
+		stream.write_all(request.as_bytes()).await.unwrap();
+		stream.read_to_string(&mut answer).await.unwrap();
+
+		assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("ok"), "{answer}");
+	}
+
+	#[tokio::test]
 	async fn a_token_running_out_closes_the_connection() {
 		let Some(redis) = Redis::start() else { return };
 		let (address, _watching) = watched(&redis, Duration::from_secs(60)).await;

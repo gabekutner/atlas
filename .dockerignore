@@ -1,0 +1,13 @@
+# github
+.git
+.github
+
+# rust auto-generated
+target
+data
+
+# sdk
+sdk
+
+# secrets
+.env
