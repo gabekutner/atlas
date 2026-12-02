@@ -9,6 +9,7 @@ sdk/*.tgz
 
 # example auto-generated
 example/backend/node_modules/
+example/mobileapp/node_modules/
 
 # secrets
 .env
