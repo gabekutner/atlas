@@ -74,8 +74,7 @@ impl Tiles {
 	}
 
 	fn read(&self, id: u32) -> Result<Tile> {
-		let data = fs::read(self.dir.join(format!("{id}.tile")))?;
-		let tile = Tile::open(data)?;
+		let tile = Tile::map(&self.dir.join(format!("{id}.tile")))?;
 
 		if tile.id != id {
 			let reason = format!("the file for tile {id} holds tile {}", tile.id);

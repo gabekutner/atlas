@@ -1,5 +1,9 @@
+use std::fs::File;
 use std::io::Result;
-use std::ops::Range;
+use std::ops::{Deref, Range};
+use std::path::Path;
+
+use memmap2::Mmap;
 
 use crate::Point;
 use crate::manifest::{malformed, u32_at};
@@ -23,9 +27,14 @@ const NO_NAME: u32 = u32::MAX;
 const AT_END: u32 = 1 << 31;
 const UNITS_PER_DEGREE: f64 = 1e7;
 
+enum Bytes {
+	Held(Vec<u8>),
+	Mapped(Mmap),
+}
+
 pub struct Tile {
 	pub id: u32,
-	data: Vec<u8>,
+	data: Bytes,
 	junctions: usize,
 	segments: usize,
 	bends: usize,
@@ -68,8 +77,33 @@ pub struct Link {
 	pub ends: bool,
 }
 
+impl Deref for Bytes {
+	type Target = [u8];
+
+	fn deref(&self) -> &[u8] {
+		match self {
+			Bytes::Held(data) => data,
+			Bytes::Mapped(data) => data,
+		}
+	}
+}
+
 impl Tile {
 	pub fn open(data: Vec<u8>) -> Result<Tile> {
+		Tile::of(Bytes::Held(data))
+	}
+
+	pub fn map(path: &Path) -> Result<Tile> {
+		let file = File::open(path)?;
+
+		if file.metadata()?.len() == 0 {
+			return Err(malformed("an empty road tile".to_string()));
+		}
+
+		Tile::of(Bytes::Mapped(unsafe { Mmap::map(&file)? }))
+	}
+
+	fn of(data: Bytes) -> Result<Tile> {
 		if data.len() < HEADER || &data[0..4] != MAGIC {
 			return Err(malformed("not an atlas road tile".to_string()));
 		}
