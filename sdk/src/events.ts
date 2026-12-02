@@ -2,6 +2,7 @@ import type AuthorizationEvent from "@src/types/AuthorizationEvent.ts";
 import type ConnectionState from "@src/types/ConnectionState.ts";
 import type MarkerFrame from "@src/types/MarkerFrame.ts";
 import type {ReactNativeAtlasSubscription} from "@src/types/ReactNativeAtlasAPI.ts";
+import type Update from "@src/types/Update.ts";
 
 type EventValues = {
 	/** Where to draw a watched device, every frame */
@@ -18,6 +19,9 @@ type EventValues = {
 
 	/** The device the server forgot */
 	forgotten: string;
+
+	/** What the server sent about a watched device */
+	update: Update;
 };
 
 type EventName = keyof EventValues;
@@ -32,7 +36,7 @@ type Events = {[Name in EventName]: Set<Listener<Name>>};
  * Creates events with no listeners
  */
 function createEvents(): Events {
-	return {markerFrame: new Set(), connectionChange: new Set(), authorization: new Set(), refused: new Set(), forgotten: new Set()};
+	return {markerFrame: new Set(), connectionChange: new Set(), authorization: new Set(), refused: new Set(), forgotten: new Set(), update: new Set()};
 }
 
 /**

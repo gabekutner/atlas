@@ -16,6 +16,7 @@ import type ConnectionState from "@src/types/ConnectionState.ts";
 import type MarkerFrame from "@src/types/MarkerFrame.ts";
 import type ReactNativeAtlasAPI from "@src/types/ReactNativeAtlasAPI.ts";
 import type {ReactNativeAtlasConfig, ReactNativeAtlasState, ReactNativeAtlasSubscription} from "@src/types/ReactNativeAtlasAPI.ts";
+import type Update from "@src/types/Update.ts";
 
 type Atlas = {
 	/** Whether `ready` has been called */
@@ -48,7 +49,7 @@ type Atlas = {
  */
 function createAtlas(): Atlas {
 	const events = createEvents(), hookEvents = createEvents(), frames = createFrames();
-	const connection = createConnection({url: "", fetchAuthorizationToken: rejectNotReady, transport: socketTransport, random: Math.random}, {onStateChange: handleStateChange.bind(null, events, hookEvents), onUpdate: handleUpdate.bind(null, frames), onForgotten: handleForgotten.bind(null, events, frames), onRefused: handleRefused.bind(null, events), onAuthorization: handleAuthorization.bind(null, events)});
+	const connection = createConnection({url: "", fetchAuthorizationToken: rejectNotReady, transport: socketTransport, random: Math.random}, {onStateChange: handleStateChange.bind(null, events, hookEvents), onUpdate: handleUpdate.bind(null, events, frames), onForgotten: handleForgotten.bind(null, events, frames), onRefused: handleRefused.bind(null, events), onAuthorization: handleAuthorization.bind(null, events)});
 
 	return {isReady: false, connection, frames, events, hookEvents, stopMarkerFrames: null, appState: null, network: null};
 }
@@ -169,6 +170,13 @@ function onForgotten(atlas: Atlas, listener: (device: string) => void): ReactNat
 }
 
 /**
+ * Adds an update listener
+ */
+function onUpdate(atlas: Atlas, listener: (update: Update) => void): ReactNativeAtlasSubscription {
+	return addListener(atlas.events, "update", listener);
+}
+
+/**
  * Removes every listener and stops the frame loop feeding them
  */
 function removeListeners(atlas: Atlas): void {
@@ -206,10 +214,11 @@ function handleStateChange(events: Events, hookEvents: Events, state: Connection
 }
 
 /**
- * Passes an update to the device's playback
+ * Passes an update to the device's playback and to the update listeners
  */
-function handleUpdate(frames: Frames, device: string, tracked: Tracked): void {
+function handleUpdate(events: Events, frames: Frames, device: string, tracked: Tracked): void {
 	addTracked(frames, device, tracked);
+	emitEvent(events, "update", {device, tracked});
 }
 
 /**
@@ -303,6 +312,7 @@ const ReactNativeAtlas: ReactNativeAtlasAPI = {
 	onAuthorization: onAuthorization.bind(null, atlas),
 	onRefused: onRefused.bind(null, atlas),
 	onForgotten: onForgotten.bind(null, atlas),
+	onUpdate: onUpdate.bind(null, atlas),
 	removeListeners: removeListeners.bind(null, atlas)
 };
 

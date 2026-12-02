@@ -3,6 +3,7 @@ import type Authorization from "./Authorization.ts";
 import type AuthorizationEvent from "./AuthorizationEvent.ts";
 import type ConnectionState from "./ConnectionState.ts";
 import type MarkerFrame from "./MarkerFrame.ts";
+import type Update from "./Update.ts";
 
 type ReactNativeAtlasConfig = {
 	/** The address of atlas-server's watch WebSocket */
@@ -90,6 +91,12 @@ type ReactNativeAtlasAPI = {
      * hearing from it for ten minutes. It stops being drawn until it's heard from again
      */
 	onForgotten: (listener: (device: string) => void) => ReactNativeAtlasSubscription;
+
+	/**
+     * Calls `listener` with each update the server sends for a watched device, as it
+     * arrives. The marker is drawn from these a few seconds later
+     */
+	onUpdate: (listener: (update: Update) => void) => ReactNativeAtlasSubscription;
 
 	/** Removes every listener added with the `on…` methods */
 	removeListeners: () => void;

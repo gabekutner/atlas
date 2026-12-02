@@ -7,6 +7,7 @@ import ReactNativeAtlas, {useConnectionState, useMarker, useMarkers} from "@src/
 import type AuthorizationEvent from "@src/types/AuthorizationEvent.ts";
 import type ConnectionState from "@src/types/ConnectionState.ts";
 import type MarkerFrame from "@src/types/MarkerFrame.ts";
+import type Update from "@src/types/Update.ts";
 import type {FakeServer, FakeSocket} from "./fakeServer.ts";
 import {accept, createFakeServer, drop, fakeTransport, getLatestSocket, report} from "./fakeServer.ts";
 
@@ -165,6 +166,20 @@ describe("ReactNativeAtlas", () => {
 		const count = frames.length;
 		await passTime(1_000);
 		expect(frames).toHaveLength(count);
+		ReactNativeAtlas.unwatch(["car"]);
+	});
+
+	it("passes each update the server sends to its listeners as it arrives", async () => {
+		const updates: Update[] = [];
+		ReactNativeAtlas.onUpdate(addTo.bind(null, updates));
+		ReactNativeAtlas.watch(["car"]);
+		const socket = await connect();
+
+		report(socket, "car");
+
+		expect(updates).toHaveLength(1);
+		expect(updates[0].device).toBe("car");
+		expect(updates[0].tracked.matched?.position).toEqual({latitude: 40.76, longitude: -111.89});
 		ReactNativeAtlas.unwatch(["car"]);
 	});
 
