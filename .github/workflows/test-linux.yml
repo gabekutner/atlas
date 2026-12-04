@@ -2,7 +2,7 @@ name: test-linux
 
 on:
   push:
-    branches: [master, stable-*]
+    branches: [master, dev, stable-*]
   pull_request:
     branches: [master, stable-*]
 

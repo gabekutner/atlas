@@ -1,0 +1,116 @@
+name: release
+
+on:
+  push:
+    branches: [master]
+
+concurrency: release
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: next
+        run: |
+          last=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[].labels[].name] | join(" ")')
+          IFS=. read -r major minor patch <<< "${last#v}"
+
+          if [ -z "$last" ]; then
+            major=1 minor=0 patch=0
+          elif [[ " $labels " == *" major "* ]]; then
+            major=$((major + 1)) minor=0 patch=0
+          elif [[ " $labels " == *" minor "* ]]; then
+            minor=$((minor + 1)) patch=0
+          else
+            patch=$((patch + 1))
+          fi
+
+          echo "version=$major.$minor.$patch" >> "$GITHUB_OUTPUT"
+      - run: gh release create "v${{ steps.next.outputs.version }}" --draft --generate-notes --target "$GITHUB_SHA" --title "v${{ steps.next.outputs.version }}"
+
+  programs:
+    needs: version
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            archive: atlas-linux-x86_64.tar.gz
+          - os: macos-latest
+            archive: atlas-macos-arm64.tar.gz
+          - os: windows-latest
+            archive: atlas-windows-x86_64.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p atlas-builder -p atlas-upload
+      - working-directory: target/release
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a "../../${{ matrix.archive }}" atlas-builder.exe atlas-upload.exe
+          else
+            tar -czf "../../${{ matrix.archive }}" atlas-builder atlas-upload
+          fi
+      - run: gh release upload "v${{ needs.version.outputs.version }}" "${{ matrix.archive }}"
+
+  image:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - run: docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --tag "$IMAGE:${{ needs.version.outputs.version }}" --tag "$IMAGE:latest" .
+      - run: docker push --all-tags "$IMAGE"
+
+  sdk:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: sdk
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install --global npm@latest
+      - run: npm ci
+      - run: npm version "${{ needs.version.outputs.version }}" --no-git-tag-version
+      - run: npm publish
+
+  publish:
+    needs: [version, programs, image, sdk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: gh release edit "v${{ needs.version.outputs.version }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest
