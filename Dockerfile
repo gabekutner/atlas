@@ -17,6 +17,6 @@ COPY --from=build /out/ /usr/local/bin/
 
 USER atlas
 ENV ATLAS_CACHE=/cache
-EXPOSE 50051 8080
+EXPOSE 8080
 
 CMD ["atlas-server"]

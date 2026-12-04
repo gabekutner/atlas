@@ -271,7 +271,7 @@ mod tests {
 		assert!(
 			update.kind == "update"
 				&& update.device == "car"
-				&& update.tracked.unwrap().now.is_some()
+                && !update.tracked.unwrap().now.at.is_empty()
 		);
 	}
 

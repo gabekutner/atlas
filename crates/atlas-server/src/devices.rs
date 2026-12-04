@@ -8,10 +8,9 @@ use atlas_reader::Tiles;
 use redis::aio::MultiplexedConnection;
 use redis::{AsyncCommands, RedisError, Script};
 
-use crate::convert::{rejected, tracked, tracked_of};
+use crate::convert::tracked_of;
 use crate::device::Device;
-use crate::messages::Message;
-use crate::proto::{LocateResponse, Matched, ReportResponse};
+use crate::messages::{Matched, Message};
 
 pub const UPDATES: &str = "atlas:updates:";
 pub const LATEST: &str = "atlas:latest:";
@@ -68,7 +67,7 @@ impl Devices {
 		Devices { tiles, redis, idle, save: Script::new(SAVE) }
 	}
 
-	pub async fn report(&self, id: &str, report: &Report) -> Result<ReportResponse, Failure> {
+	pub async fn report(&self, id: &str, report: &Report) -> Result<Message, Failure> {
 		for _ in 0..SAVE_ATTEMPTS {
 			let stored: Option<Vec<u8>> = self.redis.clone().get(format!("{DEVICE}{id}")).await?;
 			let (tiles, given) = (Arc::clone(&self.tiles), (stored.clone(), report.clone()));
@@ -76,43 +75,44 @@ impl Devices {
 			let (data, outcome) = matching.await.map_err(io::Error::other)??;
 			let mut saving = Saving { data, update: String::new(), matched: String::new() };
 
-			let response = match outcome {
-				Err(reason) => rejected(reason),
+			let message = match outcome {
+				Err(reason) => Message::rejected(id, reason.name()),
 				Ok(update) => {
 					let now = tracked_of(&update);
 					let matched = now.matched.as_ref().map(serde_json::to_string).transpose()?;
+					let message = Message::update(id, now);
 					saving.matched = matched.unwrap_or_default();
-					saving.update = Message::update(id, now.clone()).encoded();
+					saving.update = message.encoded();
 
-					tracked(now)
+					message
 				}
 			};
 
 			if self.saved(id, stored.unwrap_or_default(), saving).await? {
-				return Ok(response);
+				return Ok(message);
 			}
 		}
 
 		Err(Failure::Busy)
 	}
 
-	pub async fn forget(&self, id: &str) -> Result<(), Failure> {
+	pub async fn forget(&self, id: &str) -> Result<Message, Failure> {
 		let keys = [DEVICE, LATEST, MATCHED].map(|prefix| format!("{prefix}{id}"));
-		let forgotten = Message::forgotten(id).encoded();
+		let forgotten = Message::forgotten(id);
 
 		let mut forgetting = redis::pipe();
 		forgetting
 			.atomic()
 			.del(&keys)
 			.ignore()
-			.publish(format!("{UPDATES}{id}"), forgotten)
+			.publish(format!("{UPDATES}{id}"), forgotten.encoded())
 			.ignore();
 		forgetting.query_async::<()>(&mut self.redis.clone()).await?;
 
-		Ok(())
+		Ok(forgotten)
 	}
 
-	pub async fn locate(&self, id: &str) -> Result<LocateResponse, Failure> {
+	pub async fn locate(&self, id: &str) -> Result<Message, Failure> {
 		let keys = [format!("{LATEST}{id}"), format!("{MATCHED}{id}")];
 		let (latest, matched): (Option<String>, Option<String>) =
 			self.redis.clone().mget(&keys).await?;
@@ -121,11 +121,11 @@ impl Devices {
 			return Err(Failure::Unknown);
 		};
 
-		let tracked = serde_json::from_str::<Message>(&latest)?.tracked.unwrap_or_default();
-		let matched =
+		let mut tracked = serde_json::from_str::<Message>(&latest)?.tracked.unwrap_or_default();
+		tracked.matched =
 			matched.map(|matched| serde_json::from_str::<Matched>(&matched)).transpose()?;
 
-		Ok(LocateResponse { now: tracked.now, matched, off_road: tracked.off_road })
+		Ok(Message::update(id, tracked))
 	}
 
 	async fn saved(&self, id: &str, stored: Vec<u8>, saving: Saving) -> Result<bool, RedisError> {

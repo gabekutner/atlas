@@ -3,8 +3,6 @@ mod device;
 mod devices;
 mod key;
 mod messages;
-#[allow(clippy::all)]
-mod proto;
 mod token;
 mod tracking;
 mod watcher;
@@ -14,7 +12,6 @@ mod watching;
 mod testing;
 
 use std::error::Error;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -24,18 +21,15 @@ use atlas_bucket::{Bucket, SCHEME};
 use atlas_reader::Tiles;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
-use tonic::service::interceptor::InterceptedService;
 
 use crate::devices::{Devices, IDLE_AFTER};
 use crate::key::Key;
-use crate::proto::tracking_server::TrackingServer;
 use crate::token::Keys;
 use crate::tracking::Tracking;
 use crate::watching::{HEARTBEAT_EVERY, Watching};
 
 const TILES_IDLE: Duration = Duration::from_secs(30);
 const SHORTEST_SECRET: usize = 32;
-const REPORT_LIMIT: usize = 4 << 10;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -61,8 +55,8 @@ async fn main() -> ExitCode {
 }
 
 async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
-	let key = secret("ATLAS_KEY", "check the key callers bring")?;
-	let secret = secret("ATLAS_WATCH_SECRET", "check the tokens viewers bring")?;
+	let key = secret("ATLAS_KEY", "check the key requests bring")?;
+	let secret = secret("ATLAS_WATCH_SECRET", "check the tokens clients bring")?;
 
 	let tiles = Arc::new(opened(tiles)?);
 	let _ = rustls::crypto::ring::default_provider().install_default();
@@ -73,23 +67,17 @@ async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
 		.await
 		.map_err(|error| format!("reaching redis at {cache}: {error}"))?;
 
-	let api_address: SocketAddr = setting("ATLAS_ADDRESS", "0.0.0.0:50051").parse()?;
-	let watch_on = TcpListener::bind(setting("ATLAS_WATCH_ADDRESS", "0.0.0.0:8080")).await?;
+	let listener = TcpListener::bind(setting("ATLAS_ADDRESS", "0.0.0.0:8080")).await?;
 
-	let tracking = TrackingServer::new(Tracking::new(Devices::new(tiles, redis, IDLE_AFTER)));
-	let tracking = tracking.max_decoding_message_size(REPORT_LIMIT);
-	let tracking = InterceptedService::new(tracking, Key::new(&key));
+	let tracking = Tracking::new(Devices::new(tiles, redis, IDLE_AFTER), Key::new(&key));
 	let keys = Keys::new(secret.as_bytes())?;
 	let watching = Watching::start(&client, keys, HEARTBEAT_EVERY).await?;
+	let router = tracking.router().merge(watching.clone().router());
 	let (stopping, stop) = watch::channel(());
 
-	println!("gRPC on {api_address}, watching on {}", watch_on.local_addr()?);
+	println!("listening on {}", listener.local_addr()?);
 
-	let api = tonic::transport::Server::builder()
-		.add_service(tracking)
-		.serve_with_shutdown(api_address, stopped(stop.clone()));
-	let viewers = axum::serve(watch_on, watching.clone().router())
-		.with_graceful_shutdown(stopped(stop.clone()));
+	let serving = axum::serve(listener, router).with_graceful_shutdown(stopped(stop.clone()));
 	let closing = async {
 		stopped(stop).await;
 		watching.close().await;
@@ -100,9 +88,8 @@ async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
 		let _ = stopping.send(());
 	});
 
-	let (api, viewers, ()) = tokio::join!(api, viewers, closing);
-	api?;
-	viewers?;
+	let (serving, ()) = tokio::join!(serving, closing);
+	serving?;
 
 	Ok(())
 }

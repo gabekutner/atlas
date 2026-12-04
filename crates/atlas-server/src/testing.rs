@@ -11,7 +11,6 @@ use serde::Serialize;
 
 use crate::convert::{report_of, timestamp};
 use crate::devices::Devices;
-use crate::proto::{Fix, Point};
 use crate::tracking::now;
 
 pub struct Redis {
@@ -65,19 +64,17 @@ impl Drop for Redis {
 	}
 }
 
-pub fn fix(meters: f64, seconds: f64) -> Fix {
+pub fn location(meters: f64, seconds: f64) -> String {
 	let p = moved(ELM_START, meters, meters * 111.0 / 880.0);
-	let (at, point) = (
-		Some(timestamp(now() + seconds)),
-		Some(Point { latitude: p.latitude, longitude: p.longitude }),
-	);
-	let (speed, heading, activity) = (Some(10.0), Some(83.0), "in_vehicle".to_string());
+	let (at, latitude, longitude) = (timestamp(now() + seconds), p.latitude, p.longitude);
 
-	Fix { at, point, accuracy: 5.0, speed, heading, activity, ..Fix::default() }
+	format!(
+		r#"{{"at":"{at}","latitude":{latitude},"longitude":{longitude},"accuracy":5,"speed":10,"heading":83,"activity":"in_vehicle"}}"#
+	)
 }
 
 pub fn along(meters: f64, seconds: f64) -> Report {
-	report_of(&fix(meters, seconds), now())
+	report_of(&serde_json::from_str(&location(meters, seconds)).unwrap(), now()).unwrap()
 }
 
 pub fn token(secret: &[u8], devices: &[&str], seconds: i64) -> String {
