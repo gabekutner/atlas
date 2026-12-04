@@ -3,9 +3,7 @@ FROM rust:1-slim-bookworm AS build
 WORKDIR /src
 COPY . .
 
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p atlas-server -p atlas-builder -p atlas-upload \
+RUN cargo build --release --locked -p atlas-server -p atlas-builder -p atlas-upload \
     && mkdir /out \
     && cp target/release/atlas-server target/release/atlas-builder target/release/atlas-upload /out/
 
