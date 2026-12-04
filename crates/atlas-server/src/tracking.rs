@@ -3,23 +3,24 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
-use axum::http::StatusCode;
+use axum::http::header::AUTHORIZATION;
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 
 use crate::convert::report_of;
 use crate::devices::{Devices, Failure};
-use crate::key::Key;
 use crate::messages::{Location, Message};
+use crate::projects::{Project, Projects};
 
 const LONGEST_ID: usize = 128;
 const LOCATION_LIMIT: usize = 4 << 10;
 
 pub struct Tracking {
 	devices: Devices,
-	key: Key,
+	projects: Arc<Projects>,
 }
 
 pub struct Refusal {
@@ -28,8 +29,8 @@ pub struct Refusal {
 }
 
 impl Tracking {
-	pub fn new(devices: Devices, key: Key) -> Tracking {
-		Tracking { devices, key }
+	pub fn new(devices: Devices, projects: Arc<Projects>) -> Tracking {
+		Tracking { devices, projects }
 	}
 
 	pub fn router(self) -> Router {
@@ -46,16 +47,29 @@ impl Tracking {
 
 async fn keyed(
 	State(tracking): State<Arc<Tracking>>,
-	request: Request,
+	mut request: Request,
 	next: Next,
 ) -> Result<Response, Refusal> {
-	tracking.key.check(request.headers()).map_err(Refusal::unauthorized)?;
+	let Some(key) = bearer(request.headers()) else {
+		return Err(Refusal::unauthorized("a request needs a key"));
+	};
+
+	let Some(project) = tracking.projects.keyed(key).await? else {
+		return Err(Refusal::unauthorized("the key isn't valid"));
+	};
+
+	request.extensions_mut().insert(project);
 
 	Ok(next.run(request).await)
 }
 
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+	headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
+}
+
 async fn report(
 	State(tracking): State<Arc<Tracking>>,
+	Extension(project): Extension<Arc<Project>>,
 	Path(id): Path<String>,
 	body: Bytes,
 ) -> Result<Json<Message>, Refusal> {
@@ -67,21 +81,23 @@ async fn report(
 		return Err(Refusal::invalid("at needs to be an RFC 3339 time".to_string()));
 	};
 
-	Ok(Json(tracking.devices.report(&id, &report).await?))
+	Ok(Json(tracking.devices.report(&project.id, &id, &report).await?))
 }
 
 async fn locate(
 	State(tracking): State<Arc<Tracking>>,
+	Extension(project): Extension<Arc<Project>>,
 	Path(id): Path<String>,
 ) -> Result<Json<Message>, Refusal> {
-	Ok(Json(tracking.devices.locate(&device_of(id)?).await?))
+	Ok(Json(tracking.devices.locate(&project.id, &device_of(id)?).await?))
 }
 
 async fn forget(
 	State(tracking): State<Arc<Tracking>>,
+	Extension(project): Extension<Arc<Project>>,
 	Path(id): Path<String>,
 ) -> Result<Json<Message>, Refusal> {
-	Ok(Json(tracking.devices.forget(&device_of(id)?).await?))
+	Ok(Json(tracking.devices.forget(&project.id, &device_of(id)?).await?))
 }
 
 fn device_of(id: String) -> Result<String, Refusal> {
@@ -133,6 +149,14 @@ impl From<Failure> for Refusal {
 	}
 }
 
+impl From<sqlx::Error> for Refusal {
+	fn from(_: sqlx::Error) -> Refusal {
+		let reason = "the key couldn't be checked".to_string();
+
+		Refusal { status: StatusCode::INTERNAL_SERVER_ERROR, reason }
+	}
+}
+
 pub fn now() -> f64 {
 	SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64())
 }
@@ -147,12 +171,10 @@ mod tests {
 	use super::*;
 	use crate::devices::IDLE_AFTER;
 	use crate::messages::{Matched, Tracked};
-	use crate::testing::{Redis, location};
-
-	const KEY: &str = "test-key";
+	use crate::testing::{KEY, PROJECT, Redis, SECRET, location, projects};
 
 	async fn router(redis: &Redis, idle: Duration) -> Router {
-		Tracking::new(redis.devices(idle).await, Key::new(KEY)).router()
+		Tracking::new(redis.devices(idle).await, projects()).router()
 	}
 
 	async fn call(
@@ -161,10 +183,20 @@ mod tests {
 		path: &str,
 		body: String,
 	) -> (StatusCode, Message) {
+		call_as(router, KEY, method, path, body).await
+	}
+
+	async fn call_as(
+		router: &Router,
+		key: &str,
+		method: &str,
+		path: &str,
+		body: String,
+	) -> (StatusCode, Message) {
 		let request = Request::builder()
 			.method(method)
 			.uri(path)
-			.header("authorization", format!("Bearer {KEY}"))
+			.header("authorization", format!("Bearer {key}"))
 			.body(Body::from(body))
 			.unwrap();
 		let response = router.clone().oneshot(request).await.unwrap();
@@ -257,6 +289,23 @@ mod tests {
 
 			assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{key:?}");
 		}
+	}
+
+	#[tokio::test]
+	async fn two_projects_never_see_each_others_devices() {
+		let Some(redis) = Redis::start() else { return };
+		let ours = router(&redis, IDLE_AFTER).await;
+		let other = Arc::new(Projects::fixed("prj_other", "other-key", SECRET));
+		let theirs = Tracking::new(redis.devices(IDLE_AFTER).await, other).router();
+		report(&ours, "car", 20.0, -5.0).await;
+
+		let located = call_as(&theirs, "other-key", "GET", "/devices/car", String::new()).await;
+		let forgotten =
+			call_as(&theirs, "other-key", "DELETE", "/devices/car", String::new()).await;
+
+		assert_eq!((located.0, forgotten.1.kind.as_str()), (StatusCode::NOT_FOUND, "forgotten"));
+		assert_eq!(locate(&ours, "car").await.0, StatusCode::OK);
+		assert_eq!(redis.usage(PROJECT).await, 1);
 	}
 
 	#[tokio::test]

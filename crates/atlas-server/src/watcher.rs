@@ -8,7 +8,9 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, interval, sleep, timeout};
 
 use crate::convert::timestamp;
+use crate::devices::scoped;
 use crate::messages::Message;
+use crate::token::{Grant, Keys, issuer};
 use crate::watching::{Close, GOING_AWAY, UNAUTHORIZED, Viewer, Watching};
 
 const QUEUE_SIZE: usize = 64;
@@ -22,6 +24,7 @@ struct Watcher {
 	id: u64,
 	watching: Watching,
 	viewer: Viewer,
+	project: Option<String>,
 	allowed: Option<HashSet<String>>,
 	devices: HashSet<String>,
 	expires: Instant,
@@ -39,7 +42,15 @@ pub async fn watch(socket: WebSocket, watching: Watching) {
 	};
 
 	let expires = Instant::now() + AUTHORIZE_WITHIN;
-	let mut w = Watcher { id, watching, viewer, allowed: None, devices: HashSet::new(), expires };
+	let mut w = Watcher {
+		id,
+		watching,
+		viewer,
+		project: None,
+		allowed: None,
+		devices: HashSet::new(),
+		expires,
+	};
 	let mut heartbeat = interval(w.watching.heartbeat());
 	heartbeat.tick().await;
 
@@ -61,8 +72,8 @@ pub async fn watch(socket: WebSocket, watching: Watching) {
 	let close = stopped.borrow().clone().unwrap_or(Close { code: NORMAL, reason: String::new() });
 	closed(&mut out, close).await;
 
-	for device in w.devices.drain() {
-		let _ = w.watching.leave(w.id, &device).await;
+	for device in w.devices.clone() {
+		w.leave(&device).await;
 	}
 
 	w.watching.depart(w.id).await;
@@ -83,7 +94,7 @@ impl Watcher {
 	}
 
 	async fn authorize(&mut self, token: &str) {
-		let grant = match self.watching.keys().check(token) {
+		let grant = match self.granted(token).await {
 			Ok(grant) => grant,
 			Err(refusal) => return self.viewer.stop(UNAUTHORIZED, refusal),
 		};
@@ -109,8 +120,34 @@ impl Watcher {
 		}
 	}
 
+	async fn granted(&mut self, token: &str) -> Result<Grant, &'static str> {
+		let Some(issuer) = issuer(token) else {
+			return Err("the token isn't valid");
+		};
+
+		if self.project.as_ref().is_some_and(|project| *project != issuer) {
+			return Err("the token is for another project");
+		}
+
+		let Ok(Some(project)) = self.watching.projects().named(&issuer).await else {
+			return Err("the token isn't valid");
+		};
+
+		let keys = Keys::new(project.secret.as_bytes()).map_err(|_| "the token isn't valid")?;
+		let grant = keys.check(token)?;
+		self.project = Some(issuer);
+
+		Ok(grant)
+	}
+
+	async fn leave(&self, device: &str) {
+		if let Some(project) = &self.project {
+			let _ = self.watching.leave(self.id, &scoped(project, device)).await;
+		}
+	}
+
 	async fn subscribe(&mut self, devices: Vec<String>) {
-		let Some(allowed) = &self.allowed else {
+		let (Some(allowed), Some(project)) = (&self.allowed, &self.project) else {
 			return self.viewer.stop(UNAUTHORIZED, "authorize first");
 		};
 
@@ -122,7 +159,7 @@ impl Watcher {
 				continue;
 			}
 
-			if self.watching.join(self.id, &device).await.is_err() {
+			if self.watching.join(self.id, &scoped(project, &device)).await.is_err() {
 				return self.viewer.stop(GOING_AWAY, "couldn't watch the device");
 			}
 
@@ -138,7 +175,7 @@ impl Watcher {
 	async fn unsubscribe(&mut self, devices: Vec<String>) {
 		for device in devices {
 			if self.devices.remove(&device) {
-				let _ = self.watching.leave(self.id, &device).await;
+				self.leave(&device).await;
 			}
 		}
 	}
@@ -166,6 +203,7 @@ fn since_epoch() -> Duration {
 #[cfg(test)]
 mod tests {
 	use std::net::SocketAddr;
+	use std::sync::Arc;
 
 	use futures_util::{SinkExt, StreamExt};
 	use tokio::net::{TcpListener, TcpStream};
@@ -174,17 +212,14 @@ mod tests {
 
 	use super::*;
 	use crate::devices::{Devices, IDLE_AFTER};
-	use crate::testing::{Redis, along, token};
-	use crate::token::Keys;
+	use crate::projects::Projects;
+	use crate::testing::{PROJECT, Redis, SECRET, along, projects, token};
 	use crate::watching::BEHIND;
-
-	const SECRET: &[u8] = b"test-secret";
 
 	struct Viewer(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
 	async fn watched(redis: &Redis, heartbeat: Duration) -> (SocketAddr, Watching) {
-		let keys = Keys::new(SECRET).unwrap();
-		let watching = Watching::start(&redis.client, keys, heartbeat).await.unwrap();
+		let watching = Watching::start(&redis.client, projects(), heartbeat).await.unwrap();
 		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 		let address = listener.local_addr().unwrap();
 
@@ -194,7 +229,7 @@ mod tests {
 	}
 
 	async fn report(devices: &Devices, id: &str, meters: f64, seconds: f64) {
-		devices.report(id, &along(meters, seconds)).await.unwrap();
+		devices.report(PROJECT, id, &along(meters, seconds)).await.unwrap();
 	}
 
 	impl Viewer {
@@ -239,7 +274,7 @@ mod tests {
 
 		async fn authorize(&mut self, devices: &[&str], seconds: i64) -> Message {
 			self.send(Message {
-				token: token(SECRET, devices, seconds),
+				token: token(SECRET.as_bytes(), devices, seconds),
 				..Message::named("authorize")
 			})
 			.await;
@@ -271,8 +306,54 @@ mod tests {
 		assert!(
 			update.kind == "update"
 				&& update.device == "car"
-                && !update.tracked.unwrap().now.at.is_empty()
+				&& !update.tracked.unwrap().now.at.is_empty()
 		);
+	}
+
+	#[tokio::test]
+	async fn a_client_never_hears_another_projects_device_of_the_same_name() {
+		let Some(redis) = Redis::start() else { return };
+		let (address, _watching) = watched(&redis, Duration::from_secs(60)).await;
+		let mut viewer = Viewer::connect(address).await;
+		let devices = redis.devices(IDLE_AFTER).await;
+
+		viewer.watching(&["car"]).await;
+		tokio::time::sleep(Duration::from_millis(100)).await;
+		devices.report("prj_other", "car", &along(500.0, -6.0)).await.unwrap();
+		report(&devices, "car", 0.0, -5.0).await;
+
+		let update = viewer.next().await.tracked.unwrap();
+		assert_eq!(update.now.point.latitude, along(0.0, -5.0).point.latitude);
+	}
+
+	#[tokio::test]
+	async fn a_token_from_an_unknown_project_or_signed_with_another_secret_is_refused() {
+		let Some(redis) = Redis::start() else { return };
+		let other = Arc::new(Projects::fixed("prj_other", "other-key", "other-secret"));
+		let watching =
+			Watching::start(&redis.client, other, Duration::from_secs(60)).await.unwrap();
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let unknown = listener.local_addr().unwrap();
+		tokio::spawn(axum::serve(listener, watching.router()).into_future());
+
+		let mut viewer = Viewer::connect(unknown).await;
+		viewer
+			.send(Message {
+				token: token(SECRET.as_bytes(), &["car"], 60),
+				..Message::named("authorize")
+			})
+			.await;
+		assert_eq!(viewer.closed_with().await, UNAUTHORIZED);
+
+		let (address, _watching) = watched(&redis, Duration::from_secs(60)).await;
+		let mut viewer = Viewer::connect(address).await;
+		viewer
+			.send(Message {
+				token: token(b"wrong-secret", &["car"], 60),
+				..Message::named("authorize")
+			})
+			.await;
+		assert_eq!(viewer.closed_with().await, UNAUTHORIZED);
 	}
 
 	#[tokio::test]
@@ -327,7 +408,7 @@ mod tests {
 		let Some(redis) = Redis::start() else { return };
 		let (address, _watching) = watched(&redis, Duration::from_secs(60)).await;
 		let mut viewer = Viewer::connect(address).await;
-		let token = token(SECRET, &["car"], 2 * 60 * 60);
+		let token = token(SECRET.as_bytes(), &["car"], 2 * 60 * 60);
 
 		viewer.send(Message { token, ..Message::named("authorize") }).await;
 
@@ -416,7 +497,7 @@ mod tests {
 
 		viewer.watching(&["car"]).await;
 		tokio::time::sleep(Duration::from_millis(100)).await;
-		redis.devices(IDLE_AFTER).await.forget("car").await.unwrap();
+		redis.devices(IDLE_AFTER).await.forget(PROJECT, "car").await.unwrap();
 
 		let forgotten = viewer.next().await;
 		assert!(forgotten.kind == "forgotten" && forgotten.device == "car", "{forgotten:?}");

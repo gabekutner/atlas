@@ -5,12 +5,23 @@ services:
     env_file: .env
     environment:
       ATLAS_REDIS: redis://redis:6379
+      ATLAS_DATABASE: postgres://atlas:atlas@postgres:5432/atlas
     ports:
       - "8080:8080"
     volumes:
       - cache:/cache
     depends_on:
       - redis
+      - postgres
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: atlas
+      POSTGRES_PASSWORD: atlas
+    volumes:
+      - projects:/var/lib/postgresql/data
 
   redis: 
     image: redis:7-alpine
@@ -18,3 +29,4 @@ services:
 
 volumes:
   cache:
+  projects:

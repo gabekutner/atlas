@@ -5,17 +5,20 @@ use std::time::Duration;
 use atlas_match::clean::{Reason, Report};
 use atlas_match::tracking::Update;
 use atlas_reader::Tiles;
+use chrono::DateTime;
 use redis::aio::MultiplexedConnection;
 use redis::{AsyncCommands, RedisError, Script};
 
 use crate::convert::tracked_of;
 use crate::device::Device;
 use crate::messages::{Matched, Message};
+use crate::tracking::now;
 
 pub const UPDATES: &str = "atlas:updates:";
 pub const LATEST: &str = "atlas:latest:";
 pub const IDLE_AFTER: Duration = Duration::from_secs(10 * 60);
 
+const USAGE: &str = "atlas:usage:";
 const DEVICE: &str = "atlas:device:";
 const MATCHED: &str = "atlas:matched:";
 const SAVE_ATTEMPTS: usize = 5;
@@ -31,6 +34,7 @@ redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[5])
 if ARGV[3] ~= '' then
 	redis.call('SET', KEYS[2], ARGV[3], 'PX', ARGV[5])
 	redis.call('PUBLISH', KEYS[4], ARGV[3])
+	redis.call('INCR', KEYS[5])
 end
 
 if ARGV[4] ~= '' then
@@ -67,9 +71,17 @@ impl Devices {
 		Devices { tiles, redis, idle, save: Script::new(SAVE) }
 	}
 
-	pub async fn report(&self, id: &str, report: &Report) -> Result<Message, Failure> {
+	pub async fn report(
+		&self,
+		project: &str,
+		id: &str,
+		report: &Report,
+	) -> Result<Message, Failure> {
+		let device = scoped(project, id);
+
 		for _ in 0..SAVE_ATTEMPTS {
-			let stored: Option<Vec<u8>> = self.redis.clone().get(format!("{DEVICE}{id}")).await?;
+			let stored: Option<Vec<u8>> =
+				self.redis.clone().get(format!("{DEVICE}{device}")).await?;
 			let (tiles, given) = (Arc::clone(&self.tiles), (stored.clone(), report.clone()));
 			let matching = tokio::task::spawn_blocking(move || matched(tiles, given.0, &given.1));
 			let (data, outcome) = matching.await.map_err(io::Error::other)??;
@@ -88,7 +100,7 @@ impl Devices {
 				}
 			};
 
-			if self.saved(id, stored.unwrap_or_default(), saving).await? {
+			if self.saved(project, &device, stored.unwrap_or_default(), saving).await? {
 				return Ok(message);
 			}
 		}
@@ -96,8 +108,9 @@ impl Devices {
 		Err(Failure::Busy)
 	}
 
-	pub async fn forget(&self, id: &str) -> Result<Message, Failure> {
-		let keys = [DEVICE, LATEST, MATCHED].map(|prefix| format!("{prefix}{id}"));
+	pub async fn forget(&self, project: &str, id: &str) -> Result<Message, Failure> {
+		let device = scoped(project, id);
+		let keys = [DEVICE, LATEST, MATCHED].map(|prefix| format!("{prefix}{device}"));
 		let forgotten = Message::forgotten(id);
 
 		let mut forgetting = redis::pipe();
@@ -105,15 +118,16 @@ impl Devices {
 			.atomic()
 			.del(&keys)
 			.ignore()
-			.publish(format!("{UPDATES}{id}"), forgotten.encoded())
+			.publish(format!("{UPDATES}{device}"), forgotten.encoded())
 			.ignore();
 		forgetting.query_async::<()>(&mut self.redis.clone()).await?;
 
 		Ok(forgotten)
 	}
 
-	pub async fn locate(&self, id: &str) -> Result<Message, Failure> {
-		let keys = [format!("{LATEST}{id}"), format!("{MATCHED}{id}")];
+	pub async fn locate(&self, project: &str, id: &str) -> Result<Message, Failure> {
+		let device = scoped(project, id);
+		let keys = [format!("{LATEST}{device}"), format!("{MATCHED}{device}")];
 		let (latest, matched): (Option<String>, Option<String>) =
 			self.redis.clone().mget(&keys).await?;
 
@@ -128,9 +142,16 @@ impl Devices {
 		Ok(Message::update(id, tracked))
 	}
 
-	async fn saved(&self, id: &str, stored: Vec<u8>, saving: Saving) -> Result<bool, RedisError> {
-		let keys = [DEVICE, LATEST, MATCHED, UPDATES].map(|prefix| format!("{prefix}{id}"));
+	async fn saved(
+		&self,
+		project: &str,
+		device: &str,
+		stored: Vec<u8>,
+		saving: Saving,
+	) -> Result<bool, RedisError> {
+		let keys = [DEVICE, LATEST, MATCHED, UPDATES].map(|prefix| format!("{prefix}{device}"));
 		let mut invocation = self.save.key(&keys);
+		invocation.key(format!("{USAGE}{project}:{}", month()));
 		invocation.arg(stored).arg(saving.data).arg(saving.update).arg(saving.matched);
 
 		let done: i64 = invocation
@@ -140,6 +161,14 @@ impl Devices {
 
 		Ok(done == 1)
 	}
+}
+
+pub fn scoped(project: &str, id: &str) -> String {
+	format!("{project}:{id}")
+}
+
+fn month() -> String {
+	DateTime::from_timestamp(now() as i64, 0).unwrap_or_default().format("%Y-%m").to_string()
 }
 
 type Matching = (Vec<u8>, Result<Update, Reason>);

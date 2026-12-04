@@ -1,3 +1,4 @@
+use jsonwebtoken::dangerous::insecure_decode_claims;
 use jsonwebtoken::errors::{Error, ErrorKind};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use serde::Deserialize;
@@ -6,6 +7,11 @@ use serde::Deserialize;
 pub struct Grant {
 	pub devices: Vec<String>,
 	pub exp: u64,
+}
+
+#[derive(Deserialize)]
+struct Issued {
+	iss: String,
 }
 
 pub struct Keys {
@@ -27,6 +33,10 @@ impl Keys {
 	}
 }
 
+pub fn issuer(token: &str) -> Option<String> {
+	insecure_decode_claims::<Issued>(token).ok().map(|issued| issued.iss)
+}
+
 fn refusal(error: Error) -> &'static str {
 	match error.kind() {
 		ErrorKind::ExpiredSignature => "the token expired",
@@ -37,13 +47,19 @@ fn refusal(error: Error) -> &'static str {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::testing::token;
+	use crate::testing::{PROJECT, token};
 
 	#[test]
 	fn a_token_says_which_devices_it_allows() {
 		let grant = Keys::new(b"secret").unwrap().check(&token(b"secret", &["car"], 60)).unwrap();
 
 		assert_eq!(grant.devices, ["car"]);
+	}
+
+	#[test]
+	fn a_token_names_the_project_that_issued_it() {
+		assert_eq!(issuer(&token(b"secret", &["car"], 60)).as_deref(), Some(PROJECT));
+		assert_eq!(issuer("not a token"), None);
 	}
 
 	#[test]

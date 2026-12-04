@@ -1,8 +1,8 @@
 mod convert;
 mod device;
 mod devices;
-mod key;
 mod messages;
+mod projects;
 mod token;
 mod tracking;
 mod watcher;
@@ -23,29 +23,26 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::devices::{Devices, IDLE_AFTER};
-use crate::key::Key;
-use crate::token::Keys;
+use crate::projects::Projects;
 use crate::tracking::Tracking;
 use crate::watching::{HEARTBEAT_EVERY, Watching};
 
 const TILES_IDLE: Duration = Duration::from_secs(30);
-const SHORTEST_SECRET: usize = 32;
+const CREATE_PROJECT: &str = "create-project";
+const USAGE: &str = "usage: atlas-server <tiles folder or s3://bucket>, or set ATLAS_TILES
+       atlas-server create-project <name>";
 
 #[tokio::main]
 async fn main() -> ExitCode {
 	let arguments: Vec<String> = std::env::args().skip(1).collect();
-	let tiles = match &arguments[..] {
-		[] => setting("ATLAS_TILES", ""),
-		[tiles] => tiles.clone(),
-		_ => String::new(),
+	let done = match &arguments[..] {
+		[command, name] if command == CREATE_PROJECT => create(name).await,
+		[] => serve(&setting("ATLAS_TILES", "")).await,
+		[tiles] => serve(tiles).await,
+		_ => Err(USAGE.into()),
 	};
 
-	if tiles.is_empty() {
-		eprintln!("usage: atlas-server <tiles folder or s3://bucket>, or set ATLAS_TILES");
-		return ExitCode::from(2);
-	}
-
-	match serve(&tiles).await {
+	match done {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(error) => {
 			eprintln!("{error}");
@@ -54,10 +51,23 @@ async fn main() -> ExitCode {
 	}
 }
 
-async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
-	let key = secret("ATLAS_KEY", "check the key requests bring")?;
-	let secret = secret("ATLAS_WATCH_SECRET", "check the tokens clients bring")?;
+async fn create(name: &str) -> Result<(), Box<dyn Error>> {
+	let created = projects().await?.create(name).await.map_err(|_| "the project wasn't created")?;
 
+	println!("project  {}", created.id);
+	println!("key      {}", created.key);
+	println!("secret   {}", created.secret);
+	println!("The key and the secret aren't shown again.");
+
+	Ok(())
+}
+
+async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
+	if tiles.is_empty() {
+		return Err(USAGE.into());
+	}
+
+	let projects = Arc::new(projects().await?);
 	let tiles = Arc::new(opened(tiles)?);
 	let _ = rustls::crypto::ring::default_provider().install_default();
 	let client = redis::Client::open(redis_address(&setting("ATLAS_REDIS", "localhost:6379")))?;
@@ -69,9 +79,9 @@ async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
 
 	let listener = TcpListener::bind(setting("ATLAS_ADDRESS", "0.0.0.0:8080")).await?;
 
-	let tracking = Tracking::new(Devices::new(tiles, redis, IDLE_AFTER), Key::new(&key));
-	let keys = Keys::new(secret.as_bytes())?;
-	let watching = Watching::start(&client, keys, HEARTBEAT_EVERY).await?;
+	let devices = Devices::new(tiles, redis, IDLE_AFTER);
+	let tracking = Tracking::new(devices, Arc::clone(&projects));
+	let watching = Watching::start(&client, projects, HEARTBEAT_EVERY).await?;
 	let router = tracking.router().merge(watching.clone().router());
 	let (stopping, stop) = watch::channel(());
 
@@ -94,6 +104,16 @@ async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
 	Ok(())
 }
 
+async fn projects() -> Result<Projects, Box<dyn Error>> {
+	let address = setting("ATLAS_DATABASE", "");
+
+	if address.is_empty() {
+		return Err("ATLAS_DATABASE is needed to know the projects".into());
+	}
+
+	Ok(Projects::connect(&address).await.map_err(|_| "the database couldn't be reached")?)
+}
+
 fn opened(tiles: &str) -> Result<Tiles, Box<dyn Error>> {
 	if !tiles.starts_with(SCHEME) {
 		return Ok(Tiles::open(Path::new(tiles), TILES_IDLE)?);
@@ -111,20 +131,6 @@ fn opened(tiles: &str) -> Result<Tiles, Box<dyn Error>> {
 
 fn redis_address(given: &str) -> String {
 	if given.contains("://") { given.to_string() } else { format!("redis://{given}") }
-}
-
-fn secret(name: &str, purpose: &str) -> Result<String, String> {
-	let value = std::env::var(name).unwrap_or_default();
-
-	if value.is_empty() {
-		return Err(format!("{name} is needed to {purpose}"));
-	}
-
-	if value.len() < SHORTEST_SECRET {
-		return Err(format!("{name} needs at least {SHORTEST_SECRET} characters"));
-	}
-
-	Ok(value)
 }
 
 fn setting(name: &str, otherwise: &str) -> String {

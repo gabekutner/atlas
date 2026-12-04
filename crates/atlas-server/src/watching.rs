@@ -12,7 +12,7 @@ use redis::{AsyncCommands, RedisResult};
 use tokio::sync::{Mutex, Notify, mpsc, watch};
 
 use crate::devices::{LATEST, UPDATES};
-use crate::token::Keys;
+use crate::projects::Projects;
 use crate::watcher;
 
 pub const HEARTBEAT_EVERY: Duration = Duration::from_secs(10);
@@ -29,7 +29,7 @@ pub struct Watching {
 
 struct Shared {
 	redis: MultiplexedConnection,
-	keys: Keys,
+	projects: Arc<Projects>,
 	heartbeat: Duration,
 	hub: Mutex<Hub>,
 	gone: Notify,
@@ -58,7 +58,7 @@ pub struct Close {
 impl Watching {
 	pub async fn start(
 		client: &redis::Client,
-		keys: Keys,
+		projects: Arc<Projects>,
 		heartbeat: Duration,
 	) -> RedisResult<Watching> {
 		let redis = client.get_multiplexed_async_connection().await?;
@@ -66,7 +66,8 @@ impl Watching {
 		let hub =
 			Hub { sink, closed: false, next: 0, viewers: HashMap::new(), watchers: HashMap::new() };
 		let (hub, gone) = (Mutex::new(hub), Notify::new());
-		let watching = Watching { shared: Arc::new(Shared { redis, keys, heartbeat, hub, gone }) };
+		let watching =
+			Watching { shared: Arc::new(Shared { redis, projects, heartbeat, hub, gone }) };
 
 		tokio::spawn(watching.clone().dispatch(stream));
 
@@ -80,8 +81,8 @@ impl Watching {
 			.with_state(self)
 	}
 
-	pub fn keys(&self) -> &Keys {
-		&self.shared.keys
+	pub fn projects(&self) -> &Projects {
+		&self.shared.projects
 	}
 
 	pub fn heartbeat(&self) -> Duration {

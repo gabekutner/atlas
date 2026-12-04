@@ -10,13 +10,15 @@ atlas-reader = { path = "../atlas-reader" }
 axum = { version = "0.8", features = ["ws"] }
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 futures-util = "0.3"
+getrandom = "0.3"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 postcard = { version = "1", features = ["use-std"] }
 redis = { version = "1", features = ["tokio-rustls-comp", "tls-rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-subtle = "2"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 
 [dev-dependencies]
