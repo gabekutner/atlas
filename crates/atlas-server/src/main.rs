@@ -77,7 +77,8 @@ async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
 		.await
 		.map_err(|error| format!("reaching redis at {cache}: {error}"))?;
 
-	let listener = TcpListener::bind(setting("ATLAS_ADDRESS", "0.0.0.0:8080")).await?;
+    let address = setting("ATLAS_ADDRESS", &format!("0.0.0.0:{}", setting("PORT", "8080")));
+	let listener = TcpListener::bind(address).await?;
 
 	let devices = Devices::new(tiles, redis, IDLE_AFTER);
 	let tracking = Tracking::new(devices, Arc::clone(&projects));
