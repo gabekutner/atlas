@@ -85,11 +85,11 @@ type Message = {
 	/** The update itself, in an "update" message */
 	tracked?: Tracked;
 
-    /** Which error it is, as a stable code such as "devices_not_allowed", in an "error" message */
-    code?: string;
+	/** Which error it is, as a stable code such as "devices_not_allowed", in an "error" message */
+	code?: string;
 
-    /** What went wrong, as a sentence, in an "error" message */
-    message?: string;
+	/** What went wrong, as a sentence, in an "error" message */
+	message?: string;
 
 	/** When the token runs out, as an ISO 8601 timestamp, in an "authorized" message */
 	expires?: string;
