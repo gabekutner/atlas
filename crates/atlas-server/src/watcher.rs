@@ -11,7 +11,7 @@ use crate::convert::timestamp;
 use crate::devices::scoped;
 use crate::messages::Message;
 use crate::token::{Grant, Keys, issuer};
-use crate::watching::{Close, GOING_AWAY, UNAUTHORIZED, Viewer, Watching};
+use crate::watching::{Close, FAILED, UNAUTHORIZED, Viewer, Watching};
 
 const QUEUE_SIZE: usize = 64;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -64,7 +64,7 @@ pub async fn watch(socket: WebSocket, watching: Watching) {
 			},
 			Some(data) = queued.recv() => w.put(&mut out, data).await,
 			_ = heartbeat.tick() => w.put(&mut out, Message::named("heartbeat").encoded()).await,
-			_ = sleep_until(w.expires) => w.viewer.stop(UNAUTHORIZED, "the token expired"),
+			_ = sleep_until(w.expires) => w.viewer.stop(UNAUTHORIZED, w.overdue()),
 			_ = stopped.changed() => break,
 		}
 	}
@@ -82,21 +82,36 @@ pub async fn watch(socket: WebSocket, watching: Watching) {
 impl Watcher {
 	async fn handle(&mut self, data: &[u8]) {
 		let Ok(message) = serde_json::from_slice::<Message>(data) else {
-			return self.viewer.stop(NORMAL, "");
+			return self.refuse("invalid_message", "The message isn't valid JSON.", Vec::new());
 		};
 
 		match message.kind.as_str() {
 			"authorize" => self.authorize(&message.token).await,
 			"subscribe" => self.subscribe(message.devices).await,
 			"unsubscribe" => self.unsubscribe(message.devices).await,
-			_ => self.viewer.send(Message::failure("unknown message type", Vec::new()).encoded()),
+			_ => self.refuse("unknown_message_type", "The message's type isn't known.", Vec::new()),
+		}
+	}
+
+	fn refuse(&self, code: &str, message: &str, devices: Vec<String>) {
+		self.viewer.send(Message::failure(code, message, devices).encoded());
+	}
+
+	fn disallowed(&self, devices: Vec<String>) {
+		self.refuse("devices_not_allowed", "The token doesn't allow these devices.", devices);
+	}
+
+	fn overdue(&self) -> &'static str {
+		match self.allowed {
+			Some(_) => "the token expired",
+			None => "no authorize message arrived in time",
 		}
 	}
 
 	async fn authorize(&mut self, token: &str) {
 		let grant = match self.granted(token).await {
 			Ok(grant) => grant,
-			Err(refusal) => return self.viewer.stop(UNAUTHORIZED, refusal),
+			Err(close) => return self.viewer.stop(close.code, &close.reason),
 		};
 
 		let left = Duration::from_secs(grant.exp).saturating_sub(since_epoch());
@@ -115,26 +130,28 @@ impl Watcher {
 
 		if !dropped.is_empty() {
 			self.unsubscribe(dropped.clone()).await;
-			self.viewer
-				.send(Message::failure("the token doesn't allow these devices", dropped).encoded());
+			self.disallowed(dropped);
 		}
 	}
 
-	async fn granted(&mut self, token: &str) -> Result<Grant, &'static str> {
+	async fn granted(&mut self, token: &str) -> Result<Grant, Close> {
 		let Some(issuer) = issuer(token) else {
-			return Err("the token isn't valid");
+			return Err(unauthorized("the token isn't valid"));
 		};
 
 		if self.project.as_ref().is_some_and(|project| *project != issuer) {
-			return Err("the token is for another project");
+			return Err(unauthorized("the token is for another project"));
 		}
 
-		let Ok(Some(project)) = self.watching.projects().named(&issuer).await else {
-			return Err("the token isn't valid");
+		let project = match self.watching.projects().named(&issuer).await {
+			Ok(Some(project)) => project,
+			Ok(None) => return Err(unauthorized("the token isn't valid")),
+			Err(error) => return Err(failed("the token couldn't be checked", error)),
 		};
 
-		let keys = Keys::new(project.secret.as_bytes()).map_err(|_| "the token isn't valid")?;
-		let grant = keys.check(token)?;
+		let keys = Keys::new(project.secret.as_bytes())
+			.map_err(|error| failed("the token couldn't be checked", error))?;
+		let grant = keys.check(token).map_err(unauthorized)?;
 		self.project = Some(issuer);
 
 		Ok(grant)
@@ -159,16 +176,17 @@ impl Watcher {
 				continue;
 			}
 
-			if self.watching.join(self.id, &scoped(project, &device)).await.is_err() {
-				return self.viewer.stop(GOING_AWAY, "couldn't watch the device");
+			if let Err(error) = self.watching.join(self.id, &scoped(project, &device)).await {
+				let close = failed("couldn't watch the device", error);
+
+				return self.viewer.stop(close.code, &close.reason);
 			}
 
 			self.devices.insert(device);
 		}
 
 		if !refused.is_empty() {
-			self.viewer
-				.send(Message::failure("the token doesn't allow these devices", refused).encoded());
+			self.disallowed(refused);
 		}
 	}
 
@@ -190,6 +208,16 @@ impl Watcher {
 async fn closed(out: &mut SplitSink<WebSocket, Frame>, close: Close) {
 	let frame = CloseFrame { code: close.code, reason: close.reason.into() };
 	let _ = timeout(WRITE_TIMEOUT, out.send(Frame::Close(Some(frame)))).await;
+}
+
+fn unauthorized(reason: &str) -> Close {
+	Close { code: UNAUTHORIZED, reason: reason.to_string() }
+}
+
+fn failed(reason: &str, error: impl std::fmt::Display) -> Close {
+	eprintln!("{reason}: {error}");
+
+	Close { code: FAILED, reason: reason.to_string() }
 }
 
 async fn sleep_until(at: Instant) {
@@ -214,7 +242,7 @@ mod tests {
 	use crate::devices::{Devices, IDLE_AFTER};
 	use crate::projects::Projects;
 	use crate::testing::{PROJECT, Redis, SECRET, along, projects, token};
-	use crate::watching::BEHIND;
+	use crate::watching::{BEHIND, GOING_AWAY};
 
 	struct Viewer(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
@@ -401,6 +429,44 @@ mod tests {
 
 		assert_eq!(bad.closed_with().await, UNAUTHORIZED);
 		assert_eq!(early.closed_with().await, UNAUTHORIZED);
+	}
+
+	#[tokio::test]
+	async fn a_message_that_cant_be_read_gets_an_error_and_the_connection_stays() {
+		let Some(redis) = Redis::start() else { return };
+		let (address, _watching) = watched(&redis, Duration::from_secs(60)).await;
+		let mut viewer = Viewer::connect(address).await;
+
+		viewer.0.send(Sent::text("not json")).await.unwrap();
+		let unreadable = viewer.next().await;
+		viewer.send(Message::named("dance")).await;
+		let unknown = viewer.next().await;
+
+		assert_eq!(
+			(unreadable.kind.as_str(), unreadable.code.as_str()),
+			("error", "invalid_message")
+		);
+		assert_eq!(unknown.code, "unknown_message_type");
+		assert_eq!(viewer.authorize(&["car"], 3600).await.kind, "authorized");
+	}
+
+	#[tokio::test]
+	async fn a_plain_request_to_subscribe_is_refused_as_an_error() {
+		use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+		let Some(redis) = Redis::start() else { return };
+		let (address, _watching) = watched(&redis, Duration::from_secs(60)).await;
+		let mut stream = TcpStream::connect(address).await.unwrap();
+		let mut answer = String::new();
+
+		stream
+			.write_all(b"GET /subscribe HTTP/1.1\r\nhost: atlas\r\nconnection: close\r\n\r\n")
+			.await
+			.unwrap();
+		stream.read_to_string(&mut answer).await.unwrap();
+
+		assert!(answer.starts_with("HTTP/1.1 426"), "{answer}");
+		assert!(answer.contains(r#""code":"upgrade_required""#), "{answer}");
 	}
 
 	#[tokio::test]

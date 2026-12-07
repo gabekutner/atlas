@@ -5,6 +5,10 @@ pub struct Message {
 	#[serde(rename = "type")]
 	pub kind: String,
 	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub code: String,
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub message: String,
+	#[serde(default, skip_serializing_if = "String::is_empty")]
 	pub token: String,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub devices: Vec<String>,
@@ -35,6 +39,11 @@ pub struct Location {
 	pub sample: bool,
 	#[serde(default)]
 	pub simulated: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Batch {
+	pub locations: Vec<Location>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -109,8 +118,10 @@ impl Message {
 		Message { expires, ..Message::named("authorized") }
 	}
 
-	pub fn failure(reason: &str, devices: Vec<String>) -> Message {
-		Message { reason: reason.to_string(), devices, ..Message::named("error") }
+	pub fn failure(code: &str, message: &str, devices: Vec<String>) -> Message {
+		let (code, message) = (code.to_string(), message.to_string());
+
+		Message { code, message, devices, ..Message::named("error") }
 	}
 
 	pub fn encoded(&self) -> String {
@@ -124,13 +135,13 @@ mod tests {
 
 	#[test]
 	fn only_the_parts_a_message_has_are_written() {
-		let failure =
-			Message::failure("the token doesn't allow these devices", vec!["car".to_string()]);
+		let message = "The token doesn't allow these devices.";
+		let failure = Message::failure("devices_not_allowed", message, vec!["car".to_string()]);
 
 		assert_eq!(Message::named("heartbeat").encoded(), r#"{"type":"heartbeat"}"#);
 		assert_eq!(
 			failure.encoded(),
-			r#"{"type":"error","devices":["car"],"reason":"the token doesn't allow these devices"}"#
+			r#"{"type":"error","code":"devices_not_allowed","message":"The token doesn't allow these devices.","devices":["car"]}"#
 		);
 	}
 

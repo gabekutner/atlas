@@ -1,4 +1,4 @@
-<img align="right" src="https://gabekutner.github.io/img/atlas-logo.svg" alt="Atlas Logo" width="200">
+<onimg align="right" src="https://gabekutner.github.io/img/atlas-logo.svg" alt="Atlas Logo" width="200">
 
 # Atlas: A Self-Hosted Map Engine for Live Map Matching
 

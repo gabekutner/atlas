@@ -281,7 +281,7 @@ describe("the connection", () => {
 		watchDevice(world.connection, "bike");
 		expect(getLastSent(socket)).toEqual({type: "subscribe", devices: ["bike"]});
 
-		say(socket, {type: "error", reason: "not allowed", devices: ["bike"]});
+        say(socket, {type: "error", code: "devices_not_allowed", message: "not allowed", devices: ["bike"]});
 		await flushTimers();
 		expect(world.records.asked[1]).toEqual(["car", "bike"]);
 		expect(getLastSent(socket)).toEqual({type: "authorize", token: "token-2"});
@@ -289,7 +289,7 @@ describe("the connection", () => {
 		say(socket, {type: "authorized", expires: new Date(Date.now() + 60 * 60_000).toISOString()});
 		expect(getLastSent(socket)).toEqual({type: "subscribe", devices: ["bike"]});
 
-		say(socket, {type: "error", reason: "not allowed", devices: ["bike"]});
+        say(socket, {type: "error", code: "devices_not_allowed", message: "not allowed", devices: ["bike"]});
 		expect(world.records.refusals).toEqual([["bike"]]);
 	});
 

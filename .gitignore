@@ -11,5 +11,13 @@ sdk/*.tgz
 example/backend/node_modules/
 example/mobileapp/node_modules/
 
+# website auto-generated
+website/node_modules
+website/.next/
+website/out/
+website/.DS_Store
+website/*.tsbuildinfo
+website/next-env.d.ts
+
 # secrets
 .env

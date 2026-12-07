@@ -2,30 +2,30 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
+use axum::extract::rejection::{BytesRejection, PathRejection};
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
-use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{Next, from_fn_with_state};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 
 use crate::convert::report_of;
-use crate::devices::{Devices, Failure};
-use crate::messages::{Location, Message};
+use crate::devices::Devices;
+use crate::messages::{Batch, Location, Message};
 use crate::projects::{Project, Projects};
+use crate::refusal::Refusal;
+
+type Id = Result<Path<String>, PathRejection>;
 
 const LONGEST_ID: usize = 128;
 const LOCATION_LIMIT: usize = 4 << 10;
+const BATCH_LIMIT: usize = 64 << 10;
 
 pub struct Tracking {
 	devices: Devices,
 	projects: Arc<Projects>,
-}
-
-pub struct Refusal {
-	status: StatusCode,
-	reason: String,
 }
 
 impl Tracking {
@@ -35,9 +35,11 @@ impl Tracking {
 
 	pub fn router(self) -> Router {
 		let tracking = Arc::new(self);
+		let batch = DefaultBodyLimit::max(BATCH_LIMIT);
 
 		Router::new()
 			.route("/devices/{id}/locations", post(report))
+			.route("/devices/{id}/locations/batch", post(report_many).layer(batch))
 			.route("/devices/{id}", get(locate).delete(forget))
 			.layer(DefaultBodyLimit::max(LOCATION_LIMIT))
 			.layer(from_fn_with_state(Arc::clone(&tracking), keyed))
@@ -51,11 +53,11 @@ async fn keyed(
 	next: Next,
 ) -> Result<Response, Refusal> {
 	let Some(key) = bearer(request.headers()) else {
-		return Err(Refusal::unauthorized("a request needs a key"));
+		return Err(Refusal::unauthorized("missing_api_key", "The request has no API key."));
 	};
 
 	let Some(project) = tracking.projects.keyed(key).await? else {
-		return Err(Refusal::unauthorized("the key isn't valid"));
+		return Err(Refusal::unauthorized("invalid_api_key", "The API key isn't valid."));
 	};
 
 	request.extensions_mut().insert(project);
@@ -64,30 +66,57 @@ async fn keyed(
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
-	headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
+	let (scheme, key) = headers.get(AUTHORIZATION)?.to_str().ok()?.split_once(' ')?;
+
+	scheme.eq_ignore_ascii_case("bearer").then_some(key.trim())
 }
 
 async fn report(
 	State(tracking): State<Arc<Tracking>>,
 	Extension(project): Extension<Arc<Project>>,
-	Path(id): Path<String>,
-	body: Bytes,
+	id: Id,
+	body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<Message>, Refusal> {
 	let id = device_of(id)?;
-	let location: Location = serde_json::from_slice(&body)
-		.map_err(|error| Refusal::invalid(format!("the location can't be read: {error}")))?;
+	let location: Location = serde_json::from_slice(&body?).map_err(unreadable)?;
 
 	let Some(report) = report_of(&location, now()) else {
-		return Err(Refusal::invalid("at needs to be an RFC 3339 time".to_string()));
+		return Err(Refusal::invalid("invalid_time", "at needs to be an RFC 3339 time."));
 	};
 
 	Ok(Json(tracking.devices.report(&project.id, &id, &report).await?))
 }
 
+async fn report_many(
+	State(tracking): State<Arc<Tracking>>,
+	Extension(project): Extension<Arc<Project>>,
+	id: Id,
+	body: Result<Bytes, BytesRejection>,
+) -> Result<Json<Message>, Refusal> {
+	let id = device_of(id)?;
+	let batch: Batch = serde_json::from_slice(&body?).map_err(unreadable)?;
+	let received = now();
+	let mut reports = Vec::new();
+
+	for location in &batch.locations {
+		let Some(report) = report_of(location, received) else {
+			return Err(Refusal::invalid("invalid_time", "at needs to be an RFC 3339 time."));
+		};
+
+		reports.push(report);
+	}
+
+	if reports.is_empty() {
+		return Err(Refusal::invalid("invalid_body", "A batch needs at least one location."));
+	}
+
+	Ok(Json(tracking.devices.report_many(&project.id, &id, reports).await?))
+}
+
 async fn locate(
 	State(tracking): State<Arc<Tracking>>,
 	Extension(project): Extension<Arc<Project>>,
-	Path(id): Path<String>,
+	id: Id,
 ) -> Result<Json<Message>, Refusal> {
 	Ok(Json(tracking.devices.locate(&project.id, &device_of(id)?).await?))
 }
@@ -95,66 +124,25 @@ async fn locate(
 async fn forget(
 	State(tracking): State<Arc<Tracking>>,
 	Extension(project): Extension<Arc<Project>>,
-	Path(id): Path<String>,
+	id: Id,
 ) -> Result<Json<Message>, Refusal> {
 	Ok(Json(tracking.devices.forget(&project.id, &device_of(id)?).await?))
 }
 
-fn device_of(id: String) -> Result<String, Refusal> {
-	if id.is_empty() {
-		return Err(Refusal::invalid("a device needs an id".to_string()));
-	}
+fn device_of(id: Id) -> Result<String, Refusal> {
+	let Path(id) = id?;
 
-	if id.len() > LONGEST_ID {
-		return Err(Refusal::invalid(format!(
-			"a device's id can't be longer than {LONGEST_ID} bytes"
-		)));
+	if id.is_empty() || id.len() > LONGEST_ID {
+		let message = format!("A device ID needs to be between 1 and {LONGEST_ID} bytes.");
+
+		return Err(Refusal::invalid("invalid_device_id", message));
 	}
 
 	Ok(id)
 }
 
-impl Refusal {
-	fn invalid(reason: String) -> Refusal {
-		Refusal { status: StatusCode::BAD_REQUEST, reason }
-	}
-
-	fn unauthorized(reason: &str) -> Refusal {
-		Refusal { status: StatusCode::UNAUTHORIZED, reason: reason.to_string() }
-	}
-}
-
-impl IntoResponse for Refusal {
-	fn into_response(self) -> Response {
-		(self.status, Json(Message::failure(&self.reason, Vec::new()))).into_response()
-	}
-}
-
-impl From<Failure> for Refusal {
-	fn from(failure: Failure) -> Refusal {
-		let (status, reason) = match failure {
-			Failure::Busy => (
-				StatusCode::CONFLICT,
-				"the device's memory kept changing while its location was handled".to_string(),
-			),
-			Failure::Unknown => {
-				(StatusCode::NOT_FOUND, "there's no recent location for that device".to_string())
-			}
-			Failure::Redis(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-			Failure::Map(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-			Failure::Stored(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-		};
-
-		Refusal { status, reason }
-	}
-}
-
-impl From<sqlx::Error> for Refusal {
-	fn from(_: sqlx::Error) -> Refusal {
-		let reason = "the key couldn't be checked".to_string();
-
-		Refusal { status: StatusCode::INTERNAL_SERVER_ERROR, reason }
-	}
+fn unreadable(error: serde_json::Error) -> Refusal {
+	Refusal::invalid("invalid_body", format!("The location can't be read: {error}."))
 }
 
 pub fn now() -> f64 {
@@ -166,15 +154,17 @@ mod tests {
 	use std::time::Duration;
 
 	use axum::body::{Body, to_bytes};
+	use axum::http::StatusCode;
 	use tower::ServiceExt;
 
 	use super::*;
 	use crate::devices::IDLE_AFTER;
 	use crate::messages::{Matched, Tracked};
+	use crate::refusal::guarded;
 	use crate::testing::{KEY, PROJECT, Redis, SECRET, location, projects};
 
 	async fn router(redis: &Redis, idle: Duration) -> Router {
-		Tracking::new(redis.devices(idle).await, projects()).router()
+		guarded(Tracking::new(redis.devices(idle).await, projects()).router())
 	}
 
 	async fn call(
@@ -199,6 +189,11 @@ mod tests {
 			.header("authorization", format!("Bearer {key}"))
 			.body(Body::from(body))
 			.unwrap();
+
+		sent(router, request).await
+	}
+
+	async fn sent(router: &Router, request: Request) -> (StatusCode, Message) {
 		let response = router.clone().oneshot(request).await.unwrap();
 		let (status, body) = (response.status(), to_bytes(response.into_body(), 1 << 20).await);
 
@@ -277,17 +272,60 @@ mod tests {
 		let Some(redis) = Redis::start() else { return };
 		let router = router(&redis, IDLE_AFTER).await;
 
-		for key in [None, Some("Bearer wrong")] {
+		for (key, code) in [(None, "missing_api_key"), (Some("Bearer wrong"), "invalid_api_key")] {
 			let mut request = Request::builder().uri("/devices/car");
 
 			if let Some(key) = key {
 				request = request.header("authorization", key);
 			}
 
-			let request = request.body(Body::empty()).unwrap();
-			let response = router.clone().oneshot(request).await.unwrap();
+			let (status, refused) = sent(&router, request.body(Body::empty()).unwrap()).await;
 
-			assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{key:?}");
+			assert_eq!((status, refused.code.as_str()), (StatusCode::UNAUTHORIZED, code));
+		}
+	}
+
+	#[tokio::test]
+	async fn the_key_is_read_whatever_the_case_of_bearer() {
+		let Some(redis) = Redis::start() else { return };
+		let router = router(&redis, IDLE_AFTER).await;
+		let request =
+			Request::builder().uri("/devices/car").header("authorization", format!("bearer {KEY}"));
+
+		let (status, refused) = sent(&router, request.body(Body::empty()).unwrap()).await;
+
+		assert_eq!((status, refused.code.as_str()), (StatusCode::NOT_FOUND, "device_not_found"));
+	}
+
+	#[tokio::test]
+	async fn every_refusal_comes_back_as_an_error_with_a_code() {
+		let Some(redis) = Redis::start() else { return };
+		let router = router(&redis, IDLE_AFTER).await;
+		let large = format!(r#"{{"latitude":37.76,"padding":"{}"}}"#, "a".repeat(LOCATION_LIMIT));
+		let calls = [
+			("GET", "/nowhere", String::new(), StatusCode::NOT_FOUND, "not_found"),
+			(
+				"PUT",
+				"/devices/car",
+				String::new(),
+				StatusCode::METHOD_NOT_ALLOWED,
+				"method_not_allowed",
+			),
+			(
+				"POST",
+				"/devices/car/locations",
+				large,
+				StatusCode::PAYLOAD_TOO_LARGE,
+				"body_too_large",
+			),
+			("GET", "/devices/%FF", String::new(), StatusCode::BAD_REQUEST, "invalid_device_id"),
+		];
+
+		for (method, path, body, status, code) in calls {
+			let refused = call(&router, method, path, body).await;
+
+			assert_eq!((refused.0, refused.1.kind.as_str()), (status, "error"), "{method} {path}");
+			assert_eq!(refused.1.code, code, "{method} {path}");
 		}
 	}
 
@@ -313,19 +351,18 @@ mod tests {
 		let Some(redis) = Redis::start() else { return };
 		let router = router(&redis, IDLE_AFTER).await;
 		let bodies = [
-			r#"{"latitude":37.76}"#,
-			r#"{"at":"yesterday","latitude":37.76,"longitude":-122.49,"accuracy":5}"#,
+			(r#"{"latitude":37.76}"#, "invalid_body"),
+			(
+				r#"{"at":"yesterday","latitude":37.76,"longitude":-122.49,"accuracy":5}"#,
+				"invalid_time",
+			),
 		];
 
-		for body in bodies {
+		for (body, code) in bodies {
 			let (status, refused) =
 				call(&router, "POST", "/devices/car/locations", body.to_string()).await;
 
-			assert_eq!(
-				(status, refused.kind.as_str()),
-				(StatusCode::BAD_REQUEST, "error"),
-				"{body}"
-			);
+			assert_eq!((status, refused.code.as_str()), (StatusCode::BAD_REQUEST, code), "{body}");
 		}
 	}
 
@@ -391,5 +428,40 @@ mod tests {
 
 		assert_eq!(locate(&router, "car").await.0, StatusCode::NOT_FOUND);
 		assert_eq!(locate(&router, "bike").await.0, StatusCode::NOT_FOUND);
+	}
+
+	#[tokio::test]
+	async fn a_batch_of_locations_comes_back_as_the_last_update() {
+		let Some(redis) = Redis::start() else { return };
+		let router = router(&redis, IDLE_AFTER).await;
+		let locations: Vec<String> =
+			(0..40).map(|i| location(10.0 * i as f64, i as f64 - 40.0)).collect();
+		let body = format!(r#"{{"locations":[{}]}}"#, locations.join(","));
+
+		let (status, update) = call(&router, "POST", "/devices/car/locations/batch", body).await;
+		let matched = update.tracked.and_then(|tracked| tracked.matched).expect("a match");
+
+		assert_eq!((status, update.kind.as_str()), (StatusCode::OK, "update"));
+		assert_eq!(matched.road.name, "Elm Street");
+		assert_eq!(locate(&router, "car").await.1.kind, "update");
+	}
+
+	#[tokio::test]
+	async fn a_batch_with_nothing_usable_is_rejected_or_invalid() {
+		let Some(redis) = Redis::start() else { return };
+		let router = router(&redis, IDLE_AFTER).await;
+		let path = "/devices/car/locations/batch";
+		report(&router, "car", 20.0, -5.0).await;
+		let older =
+			format!(r#"{{"locations":[{},{}]}}"#, location(0.0, -9.0), location(10.0, -8.0));
+
+		let rejected = call(&router, "POST", path, older).await.1;
+		let empty = call(&router, "POST", path, r#"{"locations":[]}"#.to_string()).await;
+
+		assert_eq!(
+			(rejected.kind.as_str(), rejected.reason.as_str()),
+			("rejected", "out_of_order")
+		);
+		assert_eq!((empty.0, empty.1.code.as_str()), (StatusCode::BAD_REQUEST, "invalid_body"));
 	}
 }

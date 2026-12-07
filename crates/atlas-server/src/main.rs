@@ -3,6 +3,7 @@ mod device;
 mod devices;
 mod messages;
 mod projects;
+mod refusal;
 mod token;
 mod tracking;
 mod watcher;
@@ -54,9 +55,9 @@ async fn main() -> ExitCode {
 async fn create(name: &str) -> Result<(), Box<dyn Error>> {
 	let created = projects().await?.create(name).await.map_err(|_| "the project wasn't created")?;
 
-	println!("project  {}", created.id);
-	println!("key      {}", created.key);
-	println!("secret   {}", created.secret);
+	println!("ATLAS_PROJECT_ID={}", created.id);
+	println!("ATLAS_API_KEY={}", created.key);
+	println!("ATLAS_SECRET_KEY={}", created.secret);
 	println!("The key and the secret aren't shown again.");
 
 	Ok(())
@@ -83,7 +84,7 @@ async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
 	let devices = Devices::new(tiles, redis, IDLE_AFTER);
 	let tracking = Tracking::new(devices, Arc::clone(&projects));
 	let watching = Watching::start(&client, projects, HEARTBEAT_EVERY).await?;
-	let router = tracking.router().merge(watching.clone().router());
+	let router = refusal::guarded(tracking.router().merge(watching.clone().router()));
 	let (stopping, stop) = watch::channel(());
 
 	println!("listening on {}", listener.local_addr()?);

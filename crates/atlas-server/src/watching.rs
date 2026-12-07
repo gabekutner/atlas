@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::{State, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::get;
@@ -13,10 +14,12 @@ use tokio::sync::{Mutex, Notify, mpsc, watch};
 
 use crate::devices::{LATEST, UPDATES};
 use crate::projects::Projects;
+use crate::refusal::Refusal;
 use crate::watcher;
 
 pub const HEARTBEAT_EVERY: Duration = Duration::from_secs(10);
 pub const GOING_AWAY: u16 = 1001;
+pub const FAILED: u16 = 1011;
 pub const UNAUTHORIZED: u16 = 4001;
 pub const BEHIND: u16 = 4002;
 
@@ -208,6 +211,11 @@ async fn healthy() -> &'static str {
 	"ok"
 }
 
-async fn upgrade(State(watching): State<Watching>, socket: WebSocketUpgrade) -> Response {
-	socket.max_message_size(READ_LIMIT).on_upgrade(|socket| watcher::watch(socket, watching))
+async fn upgrade(
+	State(watching): State<Watching>,
+	socket: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Result<Response, Refusal> {
+	let upgraded = socket?.max_message_size(READ_LIMIT);
+
+	Ok(upgraded.on_upgrade(|socket| watcher::watch(socket, watching)))
 }

@@ -77,12 +77,21 @@ impl Devices {
 		id: &str,
 		report: &Report,
 	) -> Result<Message, Failure> {
+		self.report_many(project, id, vec![report.clone()]).await
+	}
+
+	pub async fn report_many(
+		&self,
+		project: &str,
+		id: &str,
+		reports: Vec<Report>,
+	) -> Result<Message, Failure> {
 		let device = scoped(project, id);
 
 		for _ in 0..SAVE_ATTEMPTS {
 			let stored: Option<Vec<u8>> =
 				self.redis.clone().get(format!("{DEVICE}{device}")).await?;
-			let (tiles, given) = (Arc::clone(&self.tiles), (stored.clone(), report.clone()));
+			let (tiles, given) = (Arc::clone(&self.tiles), (stored.clone(), reports.clone()));
 			let matching = tokio::task::spawn_blocking(move || matched(tiles, given.0, &given.1));
 			let (data, outcome) = matching.await.map_err(io::Error::other)??;
 			let mut saving = Saving { data, update: String::new(), matched: String::new() };
@@ -173,13 +182,22 @@ fn month() -> String {
 
 type Matching = (Vec<u8>, Result<Update, Reason>);
 
-fn matched(tiles: Arc<Tiles>, stored: Option<Vec<u8>>, report: &Report) -> io::Result<Matching> {
+fn matched(tiles: Arc<Tiles>, stored: Option<Vec<u8>>, reports: &[Report]) -> io::Result<Matching> {
 	let mut device = match &stored {
 		Some(data) => Device::load(tiles, data)?,
 		None => Device::new(tiles),
 	};
+	let mut outcome = None;
 
-	let outcome = device.report(report)?;
+	for report in reports {
+		let reported = device.report(report)?;
+
+		if reported.is_ok() || !matches!(outcome, Some(Ok(_))) {
+			outcome = Some(reported);
+		}
+	}
+
+	let outcome = outcome.ok_or_else(|| io::Error::other("there were no locations to match"))?;
 
 	Ok((device.save(), outcome))
 }
