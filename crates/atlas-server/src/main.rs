@@ -1,6 +1,4 @@
-mod accounts;
 mod convert;
-mod dashboard;
 mod device;
 mod devices;
 mod messages;
@@ -25,8 +23,6 @@ use atlas_reader::Tiles;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-use crate::accounts::Accounts;
-use crate::dashboard::Dashboard;
 use crate::devices::{Devices, IDLE_AFTER};
 use crate::projects::Projects;
 use crate::tracking::Tracking;
@@ -57,8 +53,7 @@ async fn main() -> ExitCode {
 }
 
 async fn create(name: &str) -> Result<(), Box<dyn Error>> {
-	let created =
-		projects().await?.create(name, None).await.map_err(|_| "the project wasn't created")?;
+	let created = projects().await?.create(name).await.map_err(|_| "the project wasn't created")?;
 
 	println!("ATLAS_PROJECT_ID={}", created.id);
 	println!("ATLAS_API_KEY={}", created.key);
@@ -86,13 +81,10 @@ async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
 	let address = setting("ATLAS_ADDRESS", &format!("0.0.0.0:{}", setting("PORT", "8080")));
 	let listener = TcpListener::bind(address).await?;
 
-	let accounts = Accounts::new(projects.database()?.clone()).await?;
-	let dashboard = Dashboard::new(accounts, Arc::clone(&projects), redis.clone());
 	let devices = Devices::new(tiles, redis, IDLE_AFTER);
 	let tracking = Tracking::new(devices, Arc::clone(&projects));
 	let watching = Watching::start(&client, projects, HEARTBEAT_EVERY).await?;
-	let routes = tracking.router().merge(watching.clone().router()).merge(dashboard.router());
-	let router = refusal::guarded(routes);
+	let router = refusal::guarded(tracking.router().merge(watching.clone().router()));
 	let (stopping, stop) = watch::channel(());
 
 	println!("listening on {}", listener.local_addr()?);

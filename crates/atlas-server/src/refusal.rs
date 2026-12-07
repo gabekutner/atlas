@@ -30,7 +30,7 @@ impl Refusal {
 		Refusal::new(StatusCode::UNAUTHORIZED, code, message)
 	}
 
-	pub fn internal(error: impl std::fmt::Display) -> Refusal {
+	fn internal(error: impl std::fmt::Display) -> Refusal {
 		eprintln!("a request failed: {error}");
 
 		Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Something went wrong.")

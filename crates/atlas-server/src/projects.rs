@@ -20,19 +20,6 @@ CREATE TABLE IF NOT EXISTS projects (
 	created timestamptz NOT NULL DEFAULT now()
 )";
 
-const COLUMNS: [&str; 3] = [
-	"ALTER TABLE projects ADD COLUMN IF NOT EXISTS account text",
-	"ALTER TABLE projects ADD COLUMN IF NOT EXISTS key_created timestamptz NOT NULL DEFAULT now()",
-	"ALTER TABLE projects ADD COLUMN IF NOT EXISTS secret_created timestamptz NOT NULL DEFAULT now()",
-];
-
-const OWNED: &str = "
-SELECT id, name, secret,
-	to_char(created AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),
-	to_char(key_created AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),
-	to_char(secret_created AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
-FROM projects WHERE account = $1";
-
 pub struct Projects {
 	database: Option<PgPool>,
 	remembered: Mutex<HashMap<String, Remembered>>,
@@ -50,19 +37,6 @@ pub struct Created {
 	pub secret: String,
 }
 
-#[derive(Debug)]
-pub struct Owned {
-	pub id: String,
-	pub name: String,
-	pub secret: String,
-	pub created: String,
-	pub key_created: String,
-	pub secret_created: String,
-}
-
-type Row = (String, String, String, String, String, String);
-type Change<'a> = sqlx::query::Query<'a, sqlx::Postgres, sqlx::postgres::PgArguments>;
-
 struct Remembered {
 	project: Arc<Project>,
 	at: Instant,
@@ -73,87 +47,27 @@ impl Projects {
 		let database = PgPoolOptions::new().max_connections(CONNECTIONS).connect(address).await?;
 		sqlx::query(TABLE).execute(&database).await?;
 
-		for column in COLUMNS {
-			sqlx::query(column).execute(&database).await?;
-		}
-
 		Ok(Projects { database: Some(database), remembered: Mutex::new(HashMap::new()) })
 	}
 
-	pub fn database(&self) -> Result<&PgPool, sqlx::Error> {
-		self.database.as_ref().ok_or(sqlx::Error::PoolClosed)
-	}
+	pub async fn create(&self, name: &str) -> Result<Created, sqlx::Error> {
+		let Some(database) = &self.database else {
+			return Err(sqlx::Error::PoolClosed);
+		};
 
-	pub async fn create(&self, name: &str, account: Option<&str>) -> Result<Created, sqlx::Error> {
-		let (id, key) = (format!("prj_{}", random(ID_BYTES)), new_key());
+		let (id, key) =
+			(format!("prj_{}", random(ID_BYTES)), format!("atlas_{}", random(SECRET_BYTES)));
 		let secret = random(SECRET_BYTES);
-		let insert = "INSERT INTO projects (id, name, key_hash, secret, account) VALUES ($1, $2, $3, $4, $5)";
 
-		sqlx::query(insert)
+		sqlx::query("INSERT INTO projects (id, name, key_hash, secret) VALUES ($1, $2, $3, $4)")
 			.bind(&id)
 			.bind(name)
 			.bind(hashed(&key))
 			.bind(&secret)
-			.bind(account)
-			.execute(self.database()?)
+			.execute(database)
 			.await?;
 
 		Ok(Created { id, key, secret })
-	}
-
-	pub async fn owned(&self, account: &str) -> Result<Vec<Owned>, sqlx::Error> {
-		let rows: Vec<Row> = sqlx::query_as(&format!("{OWNED} ORDER BY created"))
-			.bind(account)
-			.fetch_all(self.database()?)
-			.await?;
-
-		Ok(rows.into_iter().map(owned_of).collect())
-	}
-
-	pub async fn owned_one(&self, account: &str, id: &str) -> Result<Option<Owned>, sqlx::Error> {
-		let row: Option<Row> = sqlx::query_as(&format!("{OWNED} AND id = $2"))
-			.bind(account)
-			.bind(id)
-			.fetch_optional(self.database()?)
-			.await?;
-
-		Ok(row.map(owned_of))
-	}
-
-	pub async fn rename(&self, account: &str, id: &str, name: &str) -> Result<bool, sqlx::Error> {
-		let renaming = "UPDATE projects SET name = $3 WHERE account = $1 AND id = $2";
-
-		self.changed(sqlx::query(renaming).bind(account).bind(id).bind(name), id).await
-	}
-
-	pub async fn delete(&self, account: &str, id: &str) -> Result<bool, sqlx::Error> {
-		let deleting = "DELETE FROM projects WHERE account = $1 AND id = $2";
-
-		self.changed(sqlx::query(deleting).bind(account).bind(id), id).await
-	}
-
-	pub async fn rekey(&self, account: &str, id: &str) -> Result<Option<String>, sqlx::Error> {
-		let key = new_key();
-		let rekeying =
-			"UPDATE projects SET key_hash = $3, key_created = now() WHERE account = $1 AND id = $2";
-		let rekeyed = sqlx::query(rekeying).bind(account).bind(id).bind(hashed(&key));
-
-		Ok(self.changed(rekeyed, id).await?.then_some(key))
-	}
-
-	pub async fn resecret(&self, account: &str, id: &str) -> Result<Option<String>, sqlx::Error> {
-		let secret = random(SECRET_BYTES);
-		let changing = "UPDATE projects SET secret = $3, secret_created = now() WHERE account = $1 AND id = $2";
-		let changed = sqlx::query(changing).bind(account).bind(id).bind(&secret);
-
-		Ok(self.changed(changed, id).await?.then_some(secret))
-	}
-
-	async fn changed(&self, change: Change<'_>, id: &str) -> Result<bool, sqlx::Error> {
-		let changed = change.execute(self.database()?).await?.rows_affected() > 0;
-		self.remembered.lock().expect("no holder panics").retain(|_, r| r.project.id != id);
-
-		Ok(changed)
 	}
 
 	pub async fn keyed(&self, key: &str) -> Result<Option<Arc<Project>>, sqlx::Error> {
@@ -215,19 +129,11 @@ impl Projects {
 	}
 }
 
-fn owned_of((id, name, secret, created, key_created, secret_created): Row) -> Owned {
-	Owned { id, name, secret, created, key_created, secret_created }
-}
-
-fn new_key() -> String {
-	format!("atlas_{}", random(SECRET_BYTES))
-}
-
-pub fn hashed(key: &str) -> String {
+fn hashed(key: &str) -> String {
 	hex(&Sha256::digest(key.as_bytes()))
 }
 
-pub fn random(bytes: usize) -> String {
+fn random(bytes: usize) -> String {
 	let mut data = vec![0; bytes];
 	getrandom::fill(&mut data).expect("the system can give random bytes");
 
@@ -256,7 +162,7 @@ mod tests {
 	async fn a_created_project_is_found_by_its_key_and_its_id() {
 		let Some(postgres) = Postgres::start() else { return };
 		let projects = Projects::connect(&postgres.address).await.unwrap();
-		let created = projects.create("acme", None).await.unwrap();
+		let created = projects.create("acme").await.unwrap();
 		let again = Projects::connect(&postgres.address).await.unwrap();
 
 		assert_eq!(again.keyed(&created.key).await.unwrap().unwrap().id, created.id);
@@ -269,10 +175,8 @@ mod tests {
 	async fn two_projects_get_keys_and_secrets_of_their_own() {
 		let Some(postgres) = Postgres::start() else { return };
 		let projects = Projects::connect(&postgres.address).await.unwrap();
-		let (one, two) = (
-			projects.create("one", None).await.unwrap(),
-			projects.create("two", None).await.unwrap(),
-		);
+		let (one, two) =
+			(projects.create("one").await.unwrap(), projects.create("two").await.unwrap());
 
 		assert!(one.id != two.id && one.key != two.key && one.secret != two.secret);
 		assert!(one.key.starts_with("atlas_") && one.key.len() == 6 + 2 * SECRET_BYTES);

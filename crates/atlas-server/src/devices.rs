@@ -160,7 +160,7 @@ impl Devices {
 	) -> Result<bool, RedisError> {
 		let keys = [DEVICE, LATEST, MATCHED, UPDATES].map(|prefix| format!("{prefix}{device}"));
 		let mut invocation = self.save.key(&keys);
-		invocation.key(usage_key(project));
+		invocation.key(format!("{USAGE}{project}:{}", month()));
 		invocation.arg(stored).arg(saving.data).arg(saving.update).arg(saving.matched);
 
 		let done: i64 = invocation
@@ -174,10 +174,6 @@ impl Devices {
 
 pub fn scoped(project: &str, id: &str) -> String {
 	format!("{project}:{id}")
-}
-
-pub fn usage_key(project: &str) -> String {
-	format!("{USAGE}{project}:{}", month())
 }
 
 fn month() -> String {
