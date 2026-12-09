@@ -6,7 +6,6 @@ import TextLink from "@components/TextLink";
 import SplitLayout from "@components/SplitLayout";
 import CodeSection from "@components/CodeSection";
 import type CodeSectionProps from "@components/CodeSection/types";
-import WebsiteHeader from "@components/WebsiteHeader";
 import NavigationSidebar from "@components/Navigation/NavigationSidebar";
 import type {NavigationMenuItemGroupProps} from "@components/Navigation/NavigationSidebar/types";
 
@@ -405,7 +404,6 @@ function DocsPage() {
             <Head>
                 <title>Atlas API Reference</title>
             </Head>
-            <WebsiteHeader />
             <div className="flex">
                 <NavigationSidebar menuItems={menuItems} />
                 <main className="min-w-0 flex-1">

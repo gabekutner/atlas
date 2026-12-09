@@ -1,9 +1,13 @@
+mod accounts;
 mod convert;
 mod device;
 mod devices;
+mod mailer;
 mod messages;
+mod oauth;
 mod projects;
 mod refusal;
+mod signing;
 mod token;
 mod tracking;
 mod watcher;
@@ -23,8 +27,12 @@ use atlas_reader::Tiles;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use crate::accounts::Accounts;
 use crate::devices::{Devices, IDLE_AFTER};
+use crate::mailer::Mailer;
+use crate::oauth::Provider;
 use crate::projects::Projects;
+use crate::signing::Signing;
 use crate::tracking::Tracking;
 use crate::watching::{HEARTBEAT_EVERY, Watching};
 
@@ -81,10 +89,16 @@ async fn serve(tiles: &str) -> Result<(), Box<dyn Error>> {
 	let address = setting("ATLAS_ADDRESS", &format!("0.0.0.0:{}", setting("PORT", "8080")));
 	let listener = TcpListener::bind(address).await?;
 
+    let accounts = Accounts::new(projects.database()?.clone()).await?;
+	let website = setting("ATLAS_WEBSITE_URL", "http://localhost:3000");
+    let from = setting("ATLAS_EMAIL_FROM", "Atlas <onboarding@resend.dev>");
+	let mailer = Mailer::new(setting("ATLAS_RESEND_KEY", ""), from);
+	let signing = Signing::new(accounts, providers(), mailer, website);
 	let devices = Devices::new(tiles, redis, IDLE_AFTER);
 	let tracking = Tracking::new(devices, Arc::clone(&projects));
 	let watching = Watching::start(&client, projects, HEARTBEAT_EVERY).await?;
-	let router = refusal::guarded(tracking.router().merge(watching.clone().router()));
+	let routes = tracking.router().merge(watching.clone().router()).merge(signing.router());
+	let router = refusal::guarded(routes);
 	let (stopping, stop) = watch::channel(());
 
 	println!("listening on {}", listener.local_addr()?);
@@ -114,6 +128,22 @@ async fn projects() -> Result<Projects, Box<dyn Error>> {
 	}
 
 	Ok(Projects::connect(&address).await.map_err(|_| "the database couldn't be reached")?)
+}
+
+fn providers() -> Vec<Provider> {
+	let github = (setting("ATLAS_GITHUB_ID", ""), setting("ATLAS_GITHUB_SECRET", ""));
+	let google = (setting("ATLAS_GOOGLE_ID", ""), setting("ATLAS_GOOGLE_SECRET", ""));
+	let mut providers = Vec::new();
+
+	if !github.0.is_empty() {
+		providers.push(Provider::github(github.0, github.1));
+	}
+
+	if !google.0.is_empty() {
+		providers.push(Provider::google(google.0, google.1));
+	}
+
+	providers
 }
 
 fn opened(tiles: &str) -> Result<Tiles, Box<dyn Error>> {

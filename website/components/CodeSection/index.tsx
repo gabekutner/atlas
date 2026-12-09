@@ -22,7 +22,7 @@ function CodeSection({title, snippets}: CodeSectionProps) {
     };
 
     return (
-        <div className="flex min-h-0 flex-col overflow-hidden rounded-[10px] bg-panel">
+        <div className="flex min-h-0 flex-col overflow-hidden rounded-[10px] border border-line bg-soft">
             <div className="flex flex-none items-center border-b border-panel-line pl-2.5 pr-4">
                 {title ? (
                     <span className="px-2.5 pt-2.5 pb-2 text-[12.5px] text-code-comment">{title}</span>

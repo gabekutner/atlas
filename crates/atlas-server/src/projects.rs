@@ -50,6 +50,10 @@ impl Projects {
 		Ok(Projects { database: Some(database), remembered: Mutex::new(HashMap::new()) })
 	}
 
+    pub fn database(&self) -> Result<&PgPool, sqlx::Error> {
+        self.database.as_ref().ok_or(sqlx::Error::PoolClosed)
+    }
+
 	pub async fn create(&self, name: &str) -> Result<Created, sqlx::Error> {
 		let Some(database) = &self.database else {
 			return Err(sqlx::Error::PoolClosed);
@@ -129,11 +133,11 @@ impl Projects {
 	}
 }
 
-fn hashed(key: &str) -> String {
+pub fn hashed(key: &str) -> String {
 	hex(&Sha256::digest(key.as_bytes()))
 }
 
-fn random(bytes: usize) -> String {
+pub fn random(bytes: usize) -> String {
 	let mut data = vec![0; bytes];
 	getrandom::fill(&mut data).expect("the system can give random bytes");
 

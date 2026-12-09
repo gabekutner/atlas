@@ -3,8 +3,20 @@ const CONST = {
     API_URL: "https://atlas-production-f3772702.up.railway.app",
     GITHUB_URL: "https://github.com/gabekutner/atlas",
 
+    HERO_ROUTE: {
+        ACCELERATION: 12,
+        STOP_DURATION: 0.4,
+    },
+
     ROUTES: {
+        HOME: "/",
         DOCS: "/docs",
+        PRICING: "/pricing",
+        SIGN_IN: "/sign-in",
+        SIGN_UP: "/sign-up",
+        FORGOT_PASSWORD: "/forgot-password",
+        RESET_PASSWORD: "/reset-password",
+        DASHBOARD: "/dashboard",
     },
 
     HTTP_VERBS: {
