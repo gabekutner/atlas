@@ -40,7 +40,7 @@ function ResetPassword() {
                 <Button onPress={setSent} isSmall isWide isDisabled={isSending}>Set password</Button>
             </form>
             <p className="mt-6 text-center text-[13px] text-text">
-                <Link href={CONST.ROUTES.SIGN_IN} className="font-medium text-accent hover:text-ink">Back to sign in</Link>
+                <Link href={CONST.ROUTES.SIGN_IN} className="font-medium text-brand hover:text-ink">Back to sign in</Link>
             </p>
         </AuthLayout>
     );

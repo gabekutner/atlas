@@ -1,13 +1,16 @@
 import {useRouter} from "next/router";
-import {useState} from "react";
+import {useEffect, useState} from "react";
 import CONST from "@website/CONST";
+import request from "@website/libs/request";
 import Button from "./Button";
+import HeaderAccountMenu from "./HeaderAccountMenu";
 import ReactNativeAtlasLogo from "./ReactNativeAtlasLogo";
 import NavigationHeaderItem from "./Navigation/NavigationHeaderItem";
 
 function WebsiteHeader() {
     const {pathname} = useRouter();
     const [isMenuOpen, setIsMenuOpen] = useState(false);
+    const [email, setEmail] = useState("");
 
     const setMenuToggled = () => {
         setIsMenuOpen(!isMenuOpen);
@@ -17,7 +20,18 @@ function WebsiteHeader() {
         setIsMenuOpen(false);
     };
 
-    if (pathname === CONST.ROUTES.SIGN_IN || pathname === CONST.ROUTES.SIGN_UP || pathname === CONST.ROUTES.FORGOT_PASSWORD || pathname === CONST.ROUTES.RESET_PASSWORD) {
+    const setSignedOut = () => {
+        request("DELETE", "/api/sessions")
+            .then(() => setEmail(""));
+    };
+
+    useEffect(() => {
+        request<{email: string}>("GET", "/api/account")
+            .then((account) => setEmail(account.email))
+            .catch(() => setEmail(""));
+    }, [pathname]);
+
+    if (pathname === CONST.ROUTES.SIGN_IN || pathname === CONST.ROUTES.SIGN_UP || pathname === CONST.ROUTES.FORGOT_PASSWORD || pathname === CONST.ROUTES.RESET_PASSWORD || pathname === CONST.ROUTES.DASHBOARD) {
         return null;
     }
 
@@ -31,8 +45,9 @@ function WebsiteHeader() {
                 <NavigationHeaderItem label="GitHub" href={CONST.GITHUB_URL} />
             </nav>
             <div className="ml-auto hidden h-full items-center gap-5 text-on-panel-dim lg:flex">
-                <NavigationHeaderItem label="Sign in" href={CONST.ROUTES.SIGN_IN} />
-                <Button href={CONST.ROUTES.SIGN_UP} isSmall>Get started</Button>
+                {!email && <NavigationHeaderItem label="Sign in" href={CONST.ROUTES.SIGN_IN} />}
+                {!email && <Button href={CONST.ROUTES.SIGN_UP} isSmall>Get started</Button>}
+                {!!email && <HeaderAccountMenu email={email} onSignOut={setSignedOut} />}
             </div>
             <button type="button" aria-label="Menu" aria-expanded={isMenuOpen} onClick={setMenuToggled} className="ml-auto flex h-9 w-9 flex-col items-center justify-center gap-[5px] lg:hidden">
                 <span className={`h-0.5 w-5 rounded-full bg-current transition-transform duration-200 ${isMenuOpen ? "translate-y-[7px] rotate-45" : ""}`} />
@@ -45,9 +60,11 @@ function WebsiteHeader() {
                     <NavigationHeaderItem label="Docs" href={CONST.ROUTES.DOCS} />
                     <NavigationHeaderItem label="Pricing" href={CONST.ROUTES.PRICING} />
                     <NavigationHeaderItem label="GitHub" href={CONST.GITHUB_URL} />
-                    <NavigationHeaderItem label="Sign in" href={CONST.ROUTES.SIGN_IN} />
+                    {!email && <NavigationHeaderItem label="Sign in" href={CONST.ROUTES.SIGN_IN} />}
+                    {!!email && <NavigationHeaderItem label="Dashboard" href={CONST.ROUTES.DASHBOARD} />}
+                    {!!email && <p className="max-w-full truncate pt-3 text-[13px] text-dim">{email}</p>}
                     <div className="pt-3">
-                        <Button href={CONST.ROUTES.SIGN_UP} isSmall>Get started</Button>
+                        {email ? <Button onPress={setSignedOut} isOutlined isSmall>Sign out</Button> : <Button href={CONST.ROUTES.SIGN_UP} isSmall>Get started</Button>}
                     </div>
                 </nav>
             )}

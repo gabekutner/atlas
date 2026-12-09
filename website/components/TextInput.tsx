@@ -31,7 +31,7 @@ function TextInput({type, placeholder, icon, value, onChangeText}: TextInputProp
     };
 
     return (
-        <label className="flex h-11 items-center gap-3 rounded-xl border border-line bg-soft px-3.5 text-lg text-dim focus-within:border-accent">
+        <label className="flex h-11 items-center gap-3 rounded-xl border border-line bg-soft px-3.5 text-lg text-dim focus-within:border-brand">
             {icon}
             <input type={isVisible ? "text" : type} placeholder={placeholder} value={value} onChange={setText} autoComplete={type === "password" ? "new-password" : "off"} className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-dim" />
             {type === "password" && (

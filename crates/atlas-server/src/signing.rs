@@ -30,7 +30,7 @@ const EXPIRED: &str = "This link has expired. Request a new one.";
 type Body<T> = Result<Json<T>, JsonRejection>;
 
 pub struct Signing {
-	accounts: Accounts,
+	accounts: Arc<Accounts>,
 	providers: Vec<Provider>,
 	mailer: Mailer,
 	website: String,
@@ -66,7 +66,7 @@ struct Entered {
 
 impl Signing {
 	pub fn new(
-		accounts: Accounts,
+		accounts: Arc<Accounts>,
 		providers: Vec<Provider>,
 		mailer: Mailer,
 		website: String,
@@ -220,13 +220,7 @@ async fn account(
 	State(signing): State<Arc<Signing>>,
 	headers: HeaderMap,
 ) -> Result<Json<Entered>, Refusal> {
-	let Some(token) = session(&headers) else {
-		return Err(not_signed_in());
-	};
-
-	let Some(account) = signing.accounts.signed_in(token).await? else {
-		return Err(not_signed_in());
-	};
+	let account = signed_in(&signing.accounts, &headers).await?;
 
 	Ok(Json(Entered { id: account.id, email: account.email }))
 }
@@ -337,6 +331,14 @@ fn usable(password: &str) -> Result<(), Refusal> {
 	Err(Refusal::invalid("invalid_password", message))
 }
 
+pub async fn signed_in(accounts: &Accounts, headers: &HeaderMap) -> Result<Account, Refusal> {
+	let Some(token) = session(headers) else {
+		return Err(not_signed_in());
+	};
+
+	accounts.signed_in(token).await?.ok_or_else(not_signed_in)
+}
+
 fn session(headers: &HeaderMap) -> Option<&str> {
 	cookie(headers, COOKIE_NAME)
 }
@@ -385,6 +387,7 @@ mod tests {
 		let emails = Sent::default();
 		let inbox = Router::new().route("/emails", post(mailed)).with_state(Arc::clone(&emails));
 		let mailer = Mailer::fake(&served(inbox).await);
+        let accounts = Arc::new(accounts);
 		let signing = Signing::new(accounts, providers, mailer, "http://website".to_string());
 
 		(signing.router(), emails)

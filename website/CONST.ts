@@ -1,5 +1,6 @@
 const CONST = {
     CODE_COPIED_DURATION: 1500,
+    HIDDEN_CREDENTIAL: "••••••••••••••••••••••••••••••••",
     API_URL: "https://atlas-production-f3772702.up.railway.app",
     GITHUB_URL: "https://github.com/gabekutner/atlas",
 

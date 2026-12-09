@@ -12,7 +12,7 @@ function SignUp() {
                 <div className="mb-6" />
             </CredentialsForm>
             <p className="mt-6 text-center text-[13px] text-text">
-                Already have an account? <Link href={CONST.ROUTES.SIGN_IN} className="font-medium text-accent hover:text-ink">Sign in</Link>
+                Already have an account? <Link href={CONST.ROUTES.SIGN_IN} className="font-medium text-brand hover:text-ink">Sign in</Link>
             </p>
         </AuthLayout>
     );

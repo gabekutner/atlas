@@ -11,14 +11,14 @@ function SignIn() {
             <CredentialsForm path="/api/sessions" submitLabel="Sign in">
                 <div className="mt-4 mb-6 flex items-center justify-between text-[13px] text-text">
                     <label className="flex cursor-pointer items-center gap-2">
-                        <input type="checkbox" defaultChecked className="h-3.5 w-3.5 accent-accent" />
+                        <input type="checkbox" defaultChecked className="h-3.5 w-3.5 accent-brand" />
                         Remember me
                     </label>
-                    <Link href={CONST.ROUTES.FORGOT_PASSWORD} className="font-medium text-accent hover:text-ink">Forgot password?</Link>
+                    <Link href={CONST.ROUTES.FORGOT_PASSWORD} className="font-medium text-brand hover:text-ink">Forgot password?</Link>
                 </div>
             </CredentialsForm>
             <p className="mt-6 text-center text-[13px] text-text">
-                Don&apos;t have an account? <Link href={CONST.ROUTES.SIGN_UP} className="font-medium text-accent hover:text-ink">Create an account</Link>
+                Don&apos;t have an account? <Link href={CONST.ROUTES.SIGN_UP} className="font-medium text-brand hover:text-ink">Create an account</Link>
             </p>
         </AuthLayout>
     );

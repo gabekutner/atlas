@@ -7,6 +7,12 @@ import "@styles/globals.css";
 function App({Component, pageProps}: AppProps) {
     return (
         <div className={`${GeistSans.variable} ${GeistMono.variable} relative font-sans font-medium`}>
+            <style jsx global>{`
+                :root {
+                    --font-geist-sans: ${GeistSans.style.fontFamily};
+                    --font-geist-mono: ${GeistMono.style.fontFamily};
+                }
+            `}</style>
             <WebsiteHeader />
             <Component {...pageProps} />
         </div>

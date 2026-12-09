@@ -12,7 +12,7 @@ function TextLink({href, children}: TextLinkProps) {
     const isExternal = !href.startsWith("#");
 
     return (
-        <a href={href} target={isExternal ? "_blank" : undefined} rel={isExternal ? "noreferrer" : undefined} className="font-medium text-accent hover:text-ink">
+        <a href={href} target={isExternal ? "_blank" : undefined} rel={isExternal ? "noreferrer" : undefined} className="font-medium text-brand hover:text-ink">
             {children}
         </a>
     );
