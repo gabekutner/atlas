@@ -66,7 +66,8 @@ async fn create(
 	let name = naming.name.trim();
 
 	if name.is_empty() || name.chars().count() > LONGEST_NAME {
-		let message = format!("A project name needs to be between 1 and {LONGEST_NAME} characters.");
+		let message =
+			format!("A project name needs to be between 1 and {LONGEST_NAME} characters.");
 
 		return Err(Refusal::invalid("invalid_name", message));
 	}
@@ -126,7 +127,13 @@ mod tests {
 	use super::*;
 	use crate::testing::Postgres;
 
-	async fn sent(router: &Router, method: Method, path: &str, body: &str, cookie: &str) -> Response {
+	async fn sent(
+		router: &Router,
+		method: Method,
+		path: &str,
+		body: &str,
+		cookie: &str,
+	) -> Response {
 		let request = Request::builder()
 			.method(method)
 			.uri(path)
@@ -156,11 +163,14 @@ mod tests {
 		let projects = Arc::new(Projects::connect(&postgres.address).await.unwrap());
 		let accounts = Accounts::new(projects.database().unwrap().clone()).await.unwrap();
 		let accounts = Arc::new(accounts);
-		let (owner, other) =
-			(signed_up(&accounts, "a@example.com").await, signed_up(&accounts, "b@example.com").await);
+		let (owner, other) = (
+			signed_up(&accounts, "a@example.com").await,
+			signed_up(&accounts, "b@example.com").await,
+		);
 		let router = Managing::new(accounts, Arc::clone(&projects)).router();
 
-		let created = sent(&router, Method::POST, "/projects", r#"{"name":" Production "}"#, &owner);
+		let created =
+			sent(&router, Method::POST, "/projects", r#"{"name":" Production "}"#, &owner);
 		let created = read(created.await).await;
 		let (id, key) = (created["id"].as_str().unwrap(), created["key"].as_str().unwrap());
 		let path = format!("/projects/{id}");
@@ -176,7 +186,10 @@ mod tests {
 		assert!(rolled["key"].as_str().unwrap() != key);
 		assert!(projects.keyed(key).await.unwrap().is_none());
 		assert_eq!(sent(&router, Method::GET, "/projects", "", "").await.status(), 401);
-		assert_eq!(sent(&router, Method::POST, "/projects", r#"{"name":" "}"#, &owner).await.status(), 400);
+		assert_eq!(
+			sent(&router, Method::POST, "/projects", r#"{"name":" "}"#, &owner).await.status(),
+			400
+		);
 		assert_eq!(sent(&router, Method::DELETE, &path, "", &other).await.status(), 404);
 		assert_eq!(sent(&router, Method::DELETE, &path, "", &owner).await.status(), 204);
 		assert_eq!(sent(&router, Method::DELETE, &path, "", &owner).await.status(), 404);

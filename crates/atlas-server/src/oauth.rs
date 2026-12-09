@@ -35,7 +35,7 @@ impl Provider {
 		}
 	}
 
-    pub fn google(id: String, secret: String) -> Provider {
+	pub fn google(id: String, secret: String) -> Provider {
 		Provider {
 			name: "google",
 			id,

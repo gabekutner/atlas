@@ -26,7 +26,7 @@ const CONST = {
         DEL: "DEL",
         WS: "WS",
         COLORS: {
-            POST: "test-post",
+            POST: "text-post",
             GET: "text-get",
             DEL: "text-delete",
             WS: "text-socket",

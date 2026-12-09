@@ -387,7 +387,7 @@ mod tests {
 		let emails = Sent::default();
 		let inbox = Router::new().route("/emails", post(mailed)).with_state(Arc::clone(&emails));
 		let mailer = Mailer::fake(&served(inbox).await);
-        let accounts = Arc::new(accounts);
+		let accounts = Arc::new(accounts);
 		let signing = Signing::new(accounts, providers, mailer, "http://website".to_string());
 
 		(signing.router(), emails)

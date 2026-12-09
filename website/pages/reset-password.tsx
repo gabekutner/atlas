@@ -19,7 +19,7 @@ function ResetPassword() {
         setError("");
         setIsSending(true);
 
-        post(`/api/password-resets/${router.query.token}`, {password})
+        post(`/api/password-resets/${encodeURIComponent(String(router.query.token))}`, {password})
             .then(() => router.push(CONST.ROUTES.DASHBOARD))
             .catch((failure) => setError(failure.message))
             .finally(() => setIsSending(false));
